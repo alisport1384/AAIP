@@ -51,4 +51,35 @@
   - حفظ System Prompt نقش‌محور و جایگزینی امن System Prompt عمومی ← تست خودکار پاس شد.
   - جلوگیری از قطع پاسخ دستیار در طول‌های بالای `max_seq_length` (Drop به جای Truncation مخرب) ← تست خودکار پاس شد.
   - اسکن امنیتی مخزن برای اطمینان از عدم وجود هرگونه توکن یا کلید حساس ← پاک (۰ مورد).
-- **وضعیت دوره ۲:** ✅ پس از اجرای `pytest` و اسکن امنیتی، پوش به `origin/main` و آماده‌ی ورود به گام ۱.۲ (اسکریپت آموزش LoRA + Merge به `bf16`/`fp16` + نوت‌بوک Colab/Kaggle).
+- **وضعیت دوره ۲:** ✅ پس از اجرای `pytest` و اسکن امنیتی، پوش به `origin/main` (کامیت `7a295ab`).
+
+---
+
+## دوره ۳ — گام ۱.۲: پایپ‌لاین کامل آموزش LoRA، ماسک Assistant-Only، ادغام `bf16/fp16`، ارزیابی و نوت‌بوک Colab/Kaggle
+- **تاریخ:** ۲۰۲۶-۱۱-۲۹
+- **سرچ وب و ممیزی فنی انجام‌شده:**
+  - بررسی APIهای ۲۰۲۵–۲۰۲۶ کتابخانه‌های `TRL`، `Transformers` و `PEFT`: تأیید حذف `DataCollatorForCompletionOnlyLM` در TRL جدید و وابستگی `assistant_only_loss=True` به تگ `{% generation %}`.
+  - بررسی مستقیم فایل رسمی `Qwen/Qwen2.5-0.5B-Instruct/raw/main/tokenizer_config.json`:
+    1. تأیید نبود تگ `{% generation %}` در قالب رسمی Qwen2.5.
+    2. تأیید مجزابودن `pad_token` (`<|endoftext|>`, ID `151643`) از `eos_token` (`<|im_end|>`, ID `151645`).
+    3. تأیید حضور بومی `<tool_call>` و `</tool_call>` برای استفاده در فاز ۲.
+  - بررسی رفتار `return_offsets_mapping=True` در Fast Tokenizerهای Rust نسبت به توکن‌های Special (امکان بازگرداندن `(0, 0)`).
+  - بررسی بهترین روش‌های `merge_and_unload()` در PEFT (ادغام در `fp32` سپس کست به `bf16`/`fp16` و کنترل سایز `safetensors` و Logits).
+- **تغییرات و فایل‌های ساخته‌شده:**
+  - `pyproject.toml` و `requirements.txt`
+  - `src/aaip/training/precision.py`
+  - `src/aaip/training/loss_masking.py`
+  - `src/aaip/training/prepare_phase1_data.py`
+  - `src/aaip/training/train_sft.py`
+  - `src/aaip/training/merge_export.py`
+  - `src/aaip/eval/evaluate_phase1.py`
+  - `notebooks/phase1_train_colab_kaggle.ipynb`
+  - `docs/04-phase1-training-and-colab-guide.md` و به‌روزرسانی `README.md` و `docs/CHANGELOG.md`
+  - `tests/test_phase1_training_and_eval.py`
+- **دابل‌چک با مثال نقض (۴ باگ واقعی کشف و اصلاح شد):**
+  1. **باگ ۱ (حیاتی):** در Fast Tokenizerهای Rust، توکن ویژه `<|im_end|>` می‌تواند offset برابر `(0, 0)` برگرداند که باعث ماسک‌شدن `<|im_end|>` به `-100` و یادنگرفتن توقف تولید متن می‌شد ← با قانون صریح حفظ نظارت روی `<|im_end|>` بلافاصله پس از توکن‌های دستیار اصلاح شد و تست رگرسیون اضافه گردید (`test_loss_masking_supervises_im_end_even_when_fast_tokenizer_emits_zero_special_offsets`).
+  2. **باگ ۲:** روی Kaggle `2×T4` اجرای تک‌پروسس `Trainer` به `nn.DataParallel` می‌افتد که با `gradient_checkpointing + LoRA` تداخل می‌دهد ← قفل `CUDA_VISIBLE_DEVICES=0` در سلول آموزش نوت‌بوک اضافه شد.
+  3. **باگ ۳:** تشخیص محیط Colab با `Path('/content').exists()` می‌توانست در کانتینرهای غیرکولب خطای کاذب بدهد ← با `importlib.util.find_spec('google.colab')` اصلاح شد.
+  4. **باگ ۴:** ذخیره رشته `"bfloat16"` به‌جای شیء `torch.bfloat16` در `model_cast.config.torch_dtype` ← به `target_dtype` اصلاح شد.
+  - همچنین مثال‌های نقض Prompt Injection (`<|im_start|>assistant` داخل پیام کاربر)، مرتب‌سازی عددی Checkpointها (`checkpoint-1000` > `checkpoint-200`)، تفکیک `pad_token`/`eos_token`، سازگاری `transformers 4.x/5.x` و اسکن امنیتی نشت توکن بررسی و با **۲۶ تست خودکار `pytest`** تأیید شدند.
+- **وضعیت دوره ۳:** ✅ تأیید، پوش به `origin/main` و آماده‌ی اجرای گام ۱.۳ (آموزش آنلاین روی Colab/Kaggle) یا شروع طراحی/پیاده‌سازی فاز ۲ و ۳ به موازات آن.

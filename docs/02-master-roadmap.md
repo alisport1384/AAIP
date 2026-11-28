@@ -73,17 +73,17 @@
 - ایجاد بنچمارک ۳۰تایی `eval/phase1_persian_thinking_benchmark.jsonl` (فارسی محاوره‌ای، رسمی، تفکر عمیق، مکالمه چندنوبتی، و سوالات تله/مثال نقض).
 - نوشتن تست‌های واحد (`tests/test_phase1_data_pipeline.py`) شامل مثال‌های نقض و پاس‌کردن کامل `pytest`.
 
-#### گام ۱.۲ — پایپ‌لاین آموزش LoRA آنلاین، Merge به `bf16/fp16` و نوت‌بوک یک‌کلیکه
+#### گام ۱.۲ — پایپ‌لاین آموزش LoRA آنلاین، Merge به `bf16/fp16` و نوت‌بوک یک‌کلیکه ✅ *(تکمیل در دوره ۳)*
 - پیاده‌سازی `src/aaip/training/precision.py` با چک سخت‌افزاری `compute_capability >= 8` (پیشگیری از تله `bf16` روی T4/P100).
-- پیاده‌سازی `src/aaip/training/train_sft.py` با `TRL SFTTrainer` + `PEFT LoRA`:
-  - اعمال Loss فقط روی توکن‌های دستیار (Response-only Loss Masking با `-100` روی System/User).
+- پیاده‌سازی `src/aaip/training/loss_masking.py` برای ماسک دقیق Assistant-Only (`-100` روی System/User، حفظ نظارت روی تمام نوبت‌های دستیار و `<|im_end|>`, مصون از تغییرات TRL و Prompt Injection).
+- پیاده‌سازی `src/aaip/training/prepare_phase1_data.py` و `src/aaip/training/train_sft.py` با `Transformers Trainer` + `PEFT LoRA`:
   - تنظیم `LoRA (r=16, alpha=32)` روی کل لایه‌های خطی Attention + MLP (`q/k/v/o/gate/up/down_proj`).
-  - ذخیره خودکار Checkpoint (قابلیت Resume روی Colab/Kaggle).
-  - پشتیبانی از حالت `--smoke-test` روی CPU برای تست سلامت کل پایپ‌لاین در کمتر از ۲ دقیقه.
+  - ذخیره خودکار Checkpoint و Auto-Resume روی Colab/Kaggle و حفظ `pad_token = <|endoftext|>` مجزا از `eos_token = <|im_end|>`.
+  - پشتیبانی از حالت `--smoke-test` روی CPU برای تست سلامت کل پایپ‌لاین.
 - پیاده‌سازی `src/aaip/training/merge_export.py`:
-  - ادغام آداپتور LoRA با `Qwen/Qwen2.5-0.5B-Instruct` و خروجی استاندارد در هر دو فرمت **`bf16`** و **`fp16`** (`safetensors`) + آپلود اختیاری به Hugging Face Hub.
+  - ادغام آداپتور LoRA با `Qwen/Qwen2.5-0.5B-Instruct` در دقت کامل `fp32` و خروجی استاندارد در هر دو فرمت **`bf16`** و **`fp16`** (`safetensors`) همراه با تست `NaN`/`Inf` و Logits + آپلود اختیاری به Hugging Face Hub.
 - پیاده‌سازی `src/aaip/eval/evaluate_phase1.py`:
-  - مقایسه خودکار مدل پایه (`Qwen2.5-0.5B-Instruct`) و مدل فاین‌تیون‌شده روی بنچمارک ۳۰تایی (بررسی نرخ بسته‌شدن صحیح `<think>...</think>`، سلامت زبان فارسی، عدم تکرار بی‌نهایت، و دقت پاسخ).
+  - مقایسه خودکار مدل پایه (`Qwen2.5-0.5B-Instruct`) و مدل فاین‌تیون‌شده روی بنچمارک ۳۰تایی و تولید گزارش Markdown.
 - ساخت نوت‌بوک آماده `notebooks/phase1_train_colab_kaggle.ipynb` برای اجرای بدون سرور خصوصی روی Google Colab یا Kaggle.
 
 #### گام ۱.۳ — اجرای واقعی آموزش آنلاین و تثبیت مدل `v1`

@@ -1,0 +1,351 @@
+"""Phase 1 LoRA SFT Trainer for AAIP on Qwen/Qwen2.5-0.5B-Instruct.
+
+Highlights:
+- Hardware-safe precision plan (`resolve_precision_plan`): native bf16 on Ampere+
+  (L4/A100/H100), fp32 base + fp16 AMP on T4/P100, fp32 on CPU smoke tests.
+- Exact multi-turn assistant-only loss masking (`build_masked_example`) immune to
+  TRL version churn, BPE boundary drift, and user `<|im_start|>` prompt injection.
+- Preserves Qwen2.5's distinct `<|endoftext|>` pad token (never overwrites with `<|im_end|>`!).
+- Enables `enable_input_require_grads()` when using gradient checkpointing + LoRA.
+- Supports automatic checkpoint resume (`--resume-from-checkpoint auto`) for Colab/Kaggle.
+"""
+
+from __future__ import annotations
+
+import argparse
+import inspect
+import json
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from aaip.training.loss_masking import (
+    QwenSFTDataCollator,
+    build_masked_example,
+    ensure_qwen_pad_token,
+)
+from aaip.training.precision import PrecisionPlan, resolve_precision_plan
+
+
+def _load_jsonl(path: str | Path) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    with Path(path).open("r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line:
+                rows.append(json.loads(line))
+    return rows
+
+
+def find_latest_checkpoint(output_dir: str | Path) -> str | None:
+    """Return latest `checkpoint-*` directory inside `output_dir`, or None."""
+    root = Path(output_dir)
+    if not root.exists():
+        return None
+    checkpoints: list[tuple[int, Path]] = []
+    for entry in root.iterdir():
+        if entry.is_dir() and entry.name.startswith("checkpoint-"):
+            suffix = entry.name.split("-", 1)[1]
+            if suffix.isdigit():
+                checkpoints.append((int(suffix), entry))
+    if not checkpoints:
+        return None
+    checkpoints.sort(key=lambda item: item[0])
+    return str(checkpoints[-1][1])
+
+
+def build_training_arguments_kwargs(
+    train_cfg: dict[str, Any],
+    plan: PrecisionPlan,
+    *,
+    output_dir: str,
+    has_eval: bool,
+    smoke_test: bool,
+    seed: int,
+    available_param_names: set[str],
+) -> dict[str, Any]:
+    """Construct transformers-version-safe TrainingArguments kwargs (4.46 through 5.x)."""
+    eval_key = "eval_strategy" if "eval_strategy" in available_param_names else "evaluation_strategy"
+    eval_steps = 5 if smoke_test else int(train_cfg.get("eval_steps", 200))
+    save_steps = 5 if smoke_test else int(train_cfg.get("save_steps", 200))
+    logging_steps = 1 if smoke_test else int(train_cfg.get("logging_steps", 20))
+
+    kwargs: dict[str, Any] = {
+        "output_dir": output_dir,
+        "num_train_epochs": 1 if smoke_test else float(train_cfg.get("num_train_epochs", 2)),
+        "max_steps": 3 if smoke_test else int(train_cfg.get("max_steps", -1)),
+        "per_device_train_batch_size": 1 if smoke_test else int(train_cfg.get("per_device_train_batch_size", 2)),
+        "per_device_eval_batch_size": 1 if smoke_test else int(train_cfg.get("per_device_eval_batch_size", 2)),
+        "gradient_accumulation_steps": 1 if smoke_test else int(train_cfg.get("gradient_accumulation_steps", 8)),
+        "learning_rate": float(train_cfg.get("learning_rate", 2e-4)),
+        "weight_decay": float(train_cfg.get("weight_decay", 0.01)),
+        "warmup_ratio": float(train_cfg.get("warmup_ratio", 0.05)),
+        "lr_scheduler_type": str(train_cfg.get("lr_scheduler_type", "cosine")),
+        "max_grad_norm": float(train_cfg.get("max_grad_norm", 1.0)),
+        "bf16": plan.bf16,
+        "fp16": plan.fp16,
+        "gradient_checkpointing": bool(train_cfg.get("gradient_checkpointing", True)) and not plan.use_cpu,
+        "logging_steps": logging_steps,
+        "save_strategy": "steps",
+        "save_steps": save_steps,
+        "save_total_limit": int(train_cfg.get("save_total_limit", 3)),
+        eval_key: "steps" if has_eval else "no",
+        "eval_steps": eval_steps if has_eval else None,
+        "load_best_model_at_end": False,
+        "report_to": "none",
+        "remove_unused_columns": False,
+        "seed": seed,
+        "dataloader_pin_memory": not plan.use_cpu,
+    }
+
+    if "use_cpu" in available_param_names:
+        kwargs["use_cpu"] = plan.use_cpu
+    elif "no_cuda" in available_param_names:
+        kwargs["no_cuda"] = plan.use_cpu
+
+    if kwargs["gradient_checkpointing"] and "gradient_checkpointing_kwargs" in available_param_names:
+        kwargs["gradient_checkpointing_kwargs"] = {"use_reentrant": False}
+
+    # Drop None values for optional eval_steps when eval is disabled
+    return {k: v for k, v in kwargs.items() if v is not None and k in available_param_names}
+
+
+class _ListTorchDataset:
+    """Minimal map-style dataset wrapping pre-masked feature dicts for HF Trainer."""
+
+    def __init__(self, features: list[dict[str, Any]]) -> None:
+        self._features = [
+            {
+                "input_ids": f["input_ids"],
+                "attention_mask": f["attention_mask"],
+                "labels": f["labels"],
+            }
+            for f in features
+        ]
+
+    def __len__(self) -> int:
+        return len(self._features)
+
+    def __getitem__(self, idx: int) -> dict[str, Any]:
+        return self._features[idx]
+
+
+def _tokenize_split(
+    rows: list[dict[str, Any]],
+    tokenizer: Any,
+    *,
+    max_length: int,
+    verify_first: bool = True,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    features: list[dict[str, Any]] = []
+    dropped_over_len = 0
+    total_tokens = 0
+    total_supervised = 0
+
+    for idx, row in enumerate(rows):
+        feat = build_masked_example(
+            row["messages"],
+            tokenizer,
+            max_length=max_length,
+            verify_against_template=(verify_first and idx == 0),
+        )
+        if feat is None:
+            dropped_over_len += 1
+            continue
+        features.append(feat)
+        total_tokens += feat["num_tokens"]
+        total_supervised += feat["supervised_tokens"]
+
+    ratio = (total_supervised / total_tokens) if total_tokens > 0 else 0.0
+    stats = {
+        "input_rows": len(rows),
+        "kept_rows": len(features),
+        "dropped_over_max_length_or_empty": dropped_over_len,
+        "total_tokens": total_tokens,
+        "supervised_assistant_tokens": total_supervised,
+        "supervised_token_ratio": round(ratio, 4),
+    }
+    return features, stats
+
+
+def run_training(
+    config_path: str | Path,
+    train_file: str | Path,
+    val_file: str | Path | None = None,
+    *,
+    output_dir: str | None = None,
+    precision_mode: str | None = None,
+    resume_from_checkpoint: str | None = None,
+    smoke_test: bool = False,
+) -> dict[str, Any]:
+    """Run Phase 1 LoRA SFT training and save the final adapter checkpoint."""
+    import torch
+    import transformers
+    from peft import LoraConfig, get_peft_model
+    from transformers import AutoModelForCausalLM, AutoTokenizer, Trainer, TrainingArguments, set_seed
+
+    yaml_cfg = yaml.safe_load(Path(config_path).read_text(encoding="utf-8"))
+    seed = int(yaml_cfg.get("project", {}).get("seed", 42))
+    set_seed(seed)
+
+    model_cfg = yaml_cfg["model"]
+    lora_cfg = yaml_cfg["lora"]
+    train_cfg = yaml_cfg["training"]
+
+    base_model_id = str(model_cfg["base_model_id"])
+    max_length = 512 if smoke_test else int(model_cfg.get("max_seq_length", 2048))
+    resolved_out = output_dir or str(train_cfg.get("output_dir", "outputs/phase1-lora"))
+    resolved_precision = precision_mode or str(train_cfg.get("precision_mode", "auto"))
+
+    plan = resolve_precision_plan(mode=resolved_precision)
+    print(f"[AAIP] Precision plan: {plan}")
+
+    tokenizer = AutoTokenizer.from_pretrained(base_model_id, use_fast=True)
+    tokenizer.padding_side = "right"
+    pad_token_id = ensure_qwen_pad_token(tokenizer)
+    print(
+        f"[AAIP] Tokenizer loaded: pad_token={tokenizer.pad_token!r} ({pad_token_id}), "
+        f"eos_token={tokenizer.eos_token!r} ({tokenizer.eos_token_id})"
+    )
+
+    train_rows = _load_jsonl(train_file)
+    val_rows = _load_jsonl(val_file) if val_file and Path(val_file).exists() else []
+
+    train_feats, train_stats = _tokenize_split(
+        train_rows, tokenizer, max_length=max_length, verify_first=True
+    )
+    if not train_feats:
+        raise RuntimeError("Zero valid training examples remained after tokenization & length filtering.")
+    val_feats, val_stats = (
+        _tokenize_split(val_rows, tokenizer, max_length=max_length, verify_first=False)
+        if val_rows
+        else ([], {"input_rows": 0, "kept_rows": 0})
+    )
+    print(f"[AAIP] Train tokenization stats: {json.dumps(train_stats)}")
+    print(f"[AAIP] Val tokenization stats:   {json.dumps(val_stats)}")
+
+    # Version-safe dtype kwarg (transformers 4.x vs 5.x)
+    tf_major = int(transformers.__version__.split(".", 1)[0])
+    dtype_kwarg = "dtype" if tf_major >= 5 else "torch_dtype"
+    load_kwargs: dict[str, Any] = {
+        dtype_kwarg: plan.torch_load_dtype(),
+        "low_cpu_mem_usage": True,
+    }
+    model = AutoModelForCausalLM.from_pretrained(base_model_id, **load_kwargs)
+    model.config.use_cache = False
+
+    use_grad_ckpt = bool(train_cfg.get("gradient_checkpointing", True)) and not plan.use_cpu
+    if use_grad_ckpt:
+        model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+        # Crucial for LoRA + gradient checkpointing to keep input grads active
+        model.enable_input_require_grads()
+
+    peft_config = LoraConfig(
+        r=int(lora_cfg.get("r", 16)),
+        lora_alpha=int(lora_cfg.get("lora_alpha", 32)),
+        lora_dropout=float(lora_cfg.get("lora_dropout", 0.05)),
+        bias=str(lora_cfg.get("bias", "none")),
+        task_type=str(lora_cfg.get("task_type", "CAUSAL_LM")),
+        target_modules=list(lora_cfg["target_modules"]),
+    )
+    model = get_peft_model(model, peft_config)
+    model.print_trainable_parameters()
+
+    ta_params = set(inspect.signature(TrainingArguments.__init__).parameters.keys())
+    ta_kwargs = build_training_arguments_kwargs(
+        train_cfg,
+        plan,
+        output_dir=resolved_out,
+        has_eval=bool(val_feats),
+        smoke_test=smoke_test,
+        seed=seed,
+        available_param_names=ta_params,
+    )
+    training_args = TrainingArguments(**ta_kwargs)
+
+    collator = QwenSFTDataCollator(
+        pad_token_id=pad_token_id,
+        pad_to_multiple_of=plan.pad_to_multiple_of,
+        return_tensors="pt",
+    )
+
+    trainer_params = set(inspect.signature(Trainer.__init__).parameters.keys())
+    tok_kwarg = "processing_class" if "processing_class" in trainer_params else "tokenizer"
+    trainer_kwargs: dict[str, Any] = {
+        "model": model,
+        "args": training_args,
+        "train_dataset": _ListTorchDataset(train_feats),
+        "eval_dataset": _ListTorchDataset(val_feats) if val_feats else None,
+        "data_collator": collator,
+        tok_kwarg: tokenizer,
+    }
+    trainer = Trainer(**trainer_kwargs)
+
+    resume_arg: str | bool | None = None
+    if resume_from_checkpoint == "auto":
+        resume_arg = find_latest_checkpoint(resolved_out)
+        if resume_arg:
+            print(f"[AAIP] Auto-resuming from latest checkpoint: {resume_arg}")
+    elif resume_from_checkpoint:
+        resume_arg = resume_from_checkpoint
+
+    train_result = trainer.train(resume_from_checkpoint=resume_arg)
+    eval_metrics = trainer.evaluate() if val_feats else {}
+
+    adapter_dir = Path(resolved_out) / "adapter_final"
+    adapter_dir.mkdir(parents=True, exist_ok=True)
+    model.save_pretrained(str(adapter_dir))
+    tokenizer.save_pretrained(str(adapter_dir))
+
+    summary = {
+        "base_model_id": base_model_id,
+        "adapter_dir": str(adapter_dir),
+        "precision_plan": plan.__dict__,
+        "train_stats": train_stats,
+        "val_stats": val_stats,
+        "train_metrics": dict(train_result.metrics),
+        "eval_metrics": dict(eval_metrics),
+        "torch_version": torch.__version__,
+        "transformers_version": transformers.__version__,
+    }
+    summary_path = Path(resolved_out) / "training_summary.json"
+    summary_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"[AAIP] Saved adapter to {adapter_dir} and summary to {summary_path}")
+    return summary
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Train AAIP Phase 1 LoRA on Qwen2.5-0.5B-Instruct.")
+    parser.add_argument("--config", type=str, default="configs/phase1_persian_thinking.yaml")
+    parser.add_argument("--train-file", type=str, default="data/processed/phase1/train.jsonl")
+    parser.add_argument("--val-file", type=str, default="data/processed/phase1/val.jsonl")
+    parser.add_argument("--output-dir", type=str, default=None)
+    parser.add_argument(
+        "--precision",
+        type=str,
+        default=None,
+        choices=["auto", "bf16", "fp16", "fp32", "cpu"],
+    )
+    parser.add_argument(
+        "--resume-from-checkpoint",
+        type=str,
+        default=None,
+        help="Path to checkpoint dir, or 'auto' to resume from latest checkpoint-* in output_dir.",
+    )
+    parser.add_argument("--smoke-test", action="store_true", help="Run a tiny 3-step smoke test.")
+    args = parser.parse_args()
+
+    run_training(
+        config_path=args.config,
+        train_file=args.train_file,
+        val_file=args.val_file,
+        output_dir=args.output_dir,
+        precision_mode=args.precision,
+        resume_from_checkpoint=args.resume_from_checkpoint,
+        smoke_test=args.smoke_test,
+    )
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,345 @@
+"""Automated Phase 1 benchmark evaluator for Persian Fluency & Deep Thinking.
+
+Scores model outputs on the 30-item `eval/phase1_persian_thinking_benchmark.jsonl`
+suite across:
+1. `<think>...</think>` protocol validity (zero unclosed/empty/malformed tags).
+2. Mode appropriateness (deep thinking on analytical/trap prompts; direct concise
+   answers on simple greetings).
+3. Persian script purity on final answer (ignoring code blocks and digits).
+4. Zero accidental CJK leakage, zero repetition-loop collapse, zero translation artifacts.
+5. Side-by-side Markdown comparison report between Base `Qwen2.5-0.5B-Instruct`
+   and Fine-Tuned `AAIP-v1`.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+from collections import defaultdict
+from pathlib import Path
+from typing import Any
+
+from aaip.data.persian_cleaner import (
+    contains_translation_artifact,
+    has_repetition_loop,
+    has_unexpected_cjk,
+    strip_code_segments,
+)
+from aaip.data.thinking_formatter import (
+    AAIP_SYSTEM_DIRECT_FA,
+    AAIP_SYSTEM_THINKING_FA,
+    validate_think_tags,
+)
+
+_PERSIAN_LETTER_RE = re.compile(r"[\u0621-\u064a\u067e\u0686\u0698\u06a9\u06af\u06cc]")
+_LATIN_LETTER_RE = re.compile(r"[A-Za-z]")
+_THINK_EXTRACT_RE = re.compile(r"^\s*<think>([\s\S]*?)</think>([\s\S]*)$")
+
+
+def load_benchmark(path: str | Path) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    with Path(path).open("r", encoding="utf-8") as f:
+        for line in f:
+            line = line.strip()
+            if line:
+                rows.append(json.loads(line))
+    return rows
+
+
+def extract_think_and_answer(response_text: str) -> tuple[str | None, str]:
+    """Split a valid `<think>...</think>` prefix from the final answer."""
+    is_valid, has_think, _ = validate_think_tags(response_text)
+    if is_valid and has_think:
+        # Use index-preserving code masking via validate_think_tags' invariant
+        from aaip.data.thinking_formatter import _THINK_TAG_RE, _strip_code_preserving_length
+
+        masked = _strip_code_preserving_length(response_text)
+        matches = list(_THINK_TAG_RE.finditer(masked))
+        if len(matches) == 2:
+            open_m, close_m = matches[0], matches[1]
+            return (
+                response_text[open_m.end() : close_m.start()].strip(),
+                response_text[close_m.end() :].strip(),
+            )
+    return None, response_text.strip()
+
+
+def compute_persian_letter_ratio(text: str) -> float:
+    """Ratio of Persian letters to (Persian + Latin letters) outside code blocks."""
+    prose = strip_code_segments(text)
+    fa_count = len(_PERSIAN_LETTER_RE.findall(prose))
+    en_count = len(_LATIN_LETTER_RE.findall(prose))
+    denom = fa_count + en_count
+    if denom == 0:
+        return 0.0
+    return round(fa_count / denom, 4)
+
+
+def score_response(item: dict[str, Any], response_text: str) -> dict[str, Any]:
+    """Compute deterministic quality metrics for a single benchmark item."""
+    user_text = "\n".join(
+        m["content"] for m in item["messages"] if m.get("role") == "user"
+    )
+    expect_thinking = bool(item.get("expect_thinking", False))
+
+    cleaned = (response_text or "").strip()
+    non_empty = len(cleaned) >= 2
+    tag_valid, has_think, tag_reason = validate_think_tags(cleaned)
+    think_body, final_answer = extract_think_and_answer(cleaned)
+
+    if expect_thinking:
+        mode_appropriate = tag_valid and has_think
+    else:
+        # Simple/direct prompts must not produce broken tags and shouldn't over-think
+        mode_appropriate = tag_valid and (not has_think)
+
+    no_cjk = not has_unexpected_cjk(user_text, cleaned)
+    no_rep = not has_repetition_loop(cleaned)
+    no_artifact = not contains_translation_artifact(cleaned)
+    fa_ratio = compute_persian_letter_ratio(final_answer)
+    persian_ok = fa_ratio >= 0.70
+
+    # Composite structural pass for automated regression gating
+    structural_pass = all(
+        [non_empty, tag_valid, mode_appropriate, no_cjk, no_rep, no_artifact, persian_ok]
+    )
+
+    return {
+        "id": item["id"],
+        "category": item["category"],
+        "expect_thinking": expect_thinking,
+        "has_thinking": has_think,
+        "tag_valid": tag_valid,
+        "tag_reason": tag_reason,
+        "mode_appropriate": mode_appropriate,
+        "no_unexpected_cjk": no_cjk,
+        "no_repetition_loop": no_rep,
+        "no_translation_artifact": no_artifact,
+        "persian_letter_ratio": fa_ratio,
+        "persian_ok": persian_ok,
+        "non_empty": non_empty,
+        "structural_pass": structural_pass,
+        "think_chars": len(think_body) if think_body else 0,
+        "answer_chars": len(final_answer),
+        "response": cleaned,
+    }
+
+
+def summarize_scores(scored_items: list[dict[str, Any]]) -> dict[str, Any]:
+    """Aggregate benchmark scores overall and per category."""
+    n = len(scored_items)
+    if n == 0:
+        return {"count": 0}
+
+    def _rate(key: str, subset: list[dict[str, Any]]) -> float:
+        return round(sum(1 for x in subset if x[key]) / len(subset), 4) if subset else 0.0
+
+    by_cat: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for row in scored_items:
+        by_cat[row["category"]].append(row)
+
+    think_items = [x for x in scored_items if x["expect_thinking"]]
+    direct_items = [x for x in scored_items if not x["expect_thinking"]]
+
+    return {
+        "count": n,
+        "structural_pass_rate": _rate("structural_pass", scored_items),
+        "tag_valid_rate": _rate("tag_valid", scored_items),
+        "mode_appropriate_rate": _rate("mode_appropriate", scored_items),
+        "thinking_compliance_rate": _rate("mode_appropriate", think_items),
+        "direct_conciseness_rate": _rate("mode_appropriate", direct_items),
+        "no_cjk_rate": _rate("no_unexpected_cjk", scored_items),
+        "no_repetition_rate": _rate("no_repetition_loop", scored_items),
+        "persian_ok_rate": _rate("persian_ok", scored_items),
+        "avg_persian_ratio": round(
+            sum(x["persian_letter_ratio"] for x in scored_items) / n, 4
+        ),
+        "per_category_pass_rate": {
+            cat: _rate("structural_pass", rows) for cat, rows in sorted(by_cat.items())
+        },
+    }
+
+
+def render_markdown_report(
+    summaries: dict[str, dict[str, Any]],
+    *,
+    title: str = "گزارش ارزیابی فاز ۱ AAIP (فارسی روان + تفکر عمیق)",
+) -> str:
+    """Render a side-by-side Persian Markdown comparison table for one or more models."""
+    model_names = list(summaries.keys())
+    lines = [f"# {title}", ""]
+    header = "| معیار | " + " | ".join(model_names) + " |"
+    sep = "| :--- | " + " | ".join(":---:" for _ in model_names) + " |"
+    lines.extend([header, sep])
+
+    metrics = [
+        ("تعداد سناریو", "count", False),
+        ("نرخ قبولی ساختاری کل", "structural_pass_rate", True),
+        ("سلامت تگ `<think>...</think>`", "tag_valid_rate", True),
+        ("تطابق حالت تفکر/مستقیم", "mode_appropriate_rate", True),
+        ("تفکر عمیق در سوالات تحلیلی", "thinking_compliance_rate", True),
+        ("پاسخ مستقیم در سوالات ساده", "direct_conciseness_rate", True),
+        ("عدم نشت کاراکتر چینی (CJK)", "no_cjk_rate", True),
+        ("عدم حلقه تکرار", "no_repetition_rate", True),
+        ("خلوص نگارش فارسی (≥۷۰٪)", "persian_ok_rate", True),
+        ("میانگین نسبت حروف فارسی", "avg_persian_ratio", True),
+    ]
+
+    for label, key, is_pct in metrics:
+        vals: list[str] = []
+        for name in model_names:
+            raw = summaries[name].get(key, 0)
+            vals.append(f"{raw * 100:.1f}%" if is_pct else str(raw))
+        lines.append(f"| {label} | " + " | ".join(vals) + " |")
+
+    return "\n".join(lines) + "\n"
+
+
+def _build_eval_messages(item: dict[str, Any]) -> list[dict[str, str]]:
+    sys_prompt = (
+        AAIP_SYSTEM_THINKING_FA if item.get("expect_thinking") else AAIP_SYSTEM_DIRECT_FA
+    )
+    msgs = list(item["messages"])
+    if not msgs or msgs[0].get("role") != "system":
+        msgs = [{"role": "system", "content": sys_prompt}, *msgs]
+    return msgs
+
+
+def evaluate_model_live(
+    model_path_or_id: str,
+    benchmark_items: list[dict[str, Any]],
+    *,
+    adapter_path: str | None = None,
+    max_new_tokens: int = 512,
+    temperature: float = 0.3,
+    top_p: float = 0.9,
+    repetition_penalty: float = 1.1,
+) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Run live inference on a Hugging Face model (or base + LoRA adapter) and score."""
+    import torch
+    import transformers
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    from aaip.training.loss_masking import ensure_qwen_pad_token
+    from aaip.training.precision import resolve_precision_plan
+
+    plan = resolve_precision_plan("auto")
+    tokenizer = AutoTokenizer.from_pretrained(model_path_or_id, use_fast=True)
+    ensure_qwen_pad_token(tokenizer)
+    tokenizer.padding_side = "left"
+
+    tf_major = int(transformers.__version__.split(".", 1)[0])
+    dtype_kwarg = "dtype" if tf_major >= 5 else "torch_dtype"
+    eval_dtype = (
+        torch.bfloat16
+        if plan.has_native_bf16
+        else (torch.float16 if plan.device == "cuda" else torch.float32)
+    )
+
+    model = AutoModelForCausalLM.from_pretrained(
+        model_path_or_id,
+        **{dtype_kwarg: eval_dtype, "low_cpu_mem_usage": True},
+    )
+    if adapter_path:
+        from peft import PeftModel
+
+        model = PeftModel.from_pretrained(model, adapter_path)
+
+    model.to(plan.device)
+    model.eval()
+
+    scored: list[dict[str, Any]] = []
+    for item in benchmark_items:
+        msgs = _build_eval_messages(item)
+        prompt = tokenizer.apply_chat_template(
+            msgs, tokenize=False, add_generation_prompt=True
+        )
+        enc = tokenizer(prompt, return_tensors="pt").to(plan.device)
+        prompt_len = enc["input_ids"].shape[1]
+
+        gen_kwargs: dict[str, Any] = {
+            "max_new_tokens": max_new_tokens,
+            "repetition_penalty": repetition_penalty,
+            "pad_token_id": tokenizer.pad_token_id,
+            "eos_token_id": tokenizer.eos_token_id,
+        }
+        if temperature > 0:
+            gen_kwargs.update({"do_sample": True, "temperature": temperature, "top_p": top_p})
+        else:
+            gen_kwargs["do_sample"] = False
+
+        with torch.no_grad():
+            out = model.generate(**enc, **gen_kwargs)
+
+        new_tokens = out[0][prompt_len:]
+        reply = tokenizer.decode(new_tokens, skip_special_tokens=True)
+        scored.append(score_response(item, reply))
+
+    return scored, summarize_scores(scored)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Evaluate AAIP Phase 1 Persian & Deep Thinking.")
+    parser.add_argument(
+        "--benchmark",
+        type=str,
+        default="eval/phase1_persian_thinking_benchmark.jsonl",
+    )
+    parser.add_argument("--base-model", type=str, default="Qwen/Qwen2.5-0.5B-Instruct")
+    parser.add_argument(
+        "--finetuned-model",
+        type=str,
+        default=None,
+        help="Path to merged fine-tuned model directory (optional).",
+    )
+    parser.add_argument(
+        "--adapter-dir",
+        type=str,
+        default=None,
+        help="Optional LoRA adapter dir to attach onto --base-model instead of --finetuned-model.",
+    )
+    parser.add_argument("--output-dir", type=str, default="outputs/phase1-eval")
+    parser.add_argument("--limit", type=int, default=None, help="Optional item cap for quick check.")
+    parser.add_argument("--max-new-tokens", type=int, default=512)
+    args = parser.parse_args()
+
+    items = load_benchmark(args.benchmark)
+    if args.limit:
+        items = items[: args.limit]
+
+    out_dir = Path(args.output_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    all_details: dict[str, Any] = {}
+    summaries: dict[str, dict[str, Any]] = {}
+
+    base_scored, base_summary = evaluate_model_live(
+        args.base_model, items, max_new_tokens=args.max_new_tokens
+    )
+    all_details["base"] = base_scored
+    summaries["Base Qwen2.5-0.5B"] = base_summary
+
+    if args.finetuned_model or args.adapter_dir:
+        ft_target = args.finetuned_model or args.base_model
+        ft_adapter = None if args.finetuned_model else args.adapter_dir
+        ft_scored, ft_summary = evaluate_model_live(
+            ft_target,
+            items,
+            adapter_path=ft_adapter,
+            max_new_tokens=args.max_new_tokens,
+        )
+        all_details["aaip_v1"] = ft_scored
+        summaries["AAIP-v1 (Fine-Tuned)"] = ft_summary
+
+    md = render_markdown_report(summaries)
+    (out_dir / "eval_report.md").write_text(md, encoding="utf-8")
+    (out_dir / "eval_results.json").write_text(
+        json.dumps({"summaries": summaries, "details": all_details}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    print(md)
+
+
+if __name__ == "__main__":
+    main()
