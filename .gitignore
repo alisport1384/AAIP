@@ -1,0 +1,58 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Secrets & Environment
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*token*
+!*tokenizer*
+
+# Data, Models, Checkpoints & Artifacts
+data/raw/
+data/processed/
+outputs/
+checkpoints/
+models/
+adapters/
+merged_models/
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.gguf
+*.parquet
+*.arrow
+wandb/
+mlruns/
+logs/
+
+# Vector Stores & RAG Caches
+chroma_db/
+faiss_index/
+qdrant_storage/
+.cache/
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.swp
+*.swo
+.ipynb_checkpoints/

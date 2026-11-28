@@ -1,0 +1,135 @@
+# =============================================================================
+# AAIP Phase 1 Configuration: Persian Fluency + Deep Thinking + Multi-Turn SFT
+# Base Model: Qwen/Qwen2.5-0.5B-Instruct (fp16/bf16 final export)
+# =============================================================================
+
+project:
+  name: "AAIP"
+  phase: "phase1-persian-thinking"
+  version: "1.0.0"
+  seed: 42
+
+model:
+  base_model_id: "Qwen/Qwen2.5-0.5B-Instruct"
+  trust_remote_code: false
+  max_seq_length: 2048
+  # Export formats after merging LoRA adapter into base weights
+  export_dtypes:
+    - "bfloat16"
+    - "float16"
+
+data:
+  # Primary v1.0 dataset (fast iteration on free T4 / Kaggle GPU)
+  # Note: tiny-persian-sft-15k uses a single HF subset "default" and filters by column "config".
+  sources:
+    - name: "tiny_persian_sft_15k_fa"
+      hf_id: "amiralifirouzi/tiny-persian-sft-15k"
+      hf_subset: "default"
+      split: "train"
+      config_column: "config"
+      config_value: "fa"
+      language: "fa"
+      max_samples: 12000
+      enabled: true
+
+    - name: "tiny_persian_sft_15k_replay"
+      hf_id: "amiralifirouzi/tiny-persian-sft-15k"
+      hf_subset: "default"
+      split: "train"
+      config_column: "config"
+      config_value: "fa_replay"
+      language: "en"
+      # Keep ~20% replay to prevent catastrophic forgetting on 0.5B
+      max_samples: 2500
+      enabled: true
+
+    # Optional v1.1 scale-up source (uses separate HF BuilderConfigs: "fa" and "fa_replay")
+    - name: "persian_sft_102k_fa"
+      hf_id: "amiralifirouzi/Persian-SFT-102K"
+      hf_subset: "fa"
+      split: "train"
+      config_column: null
+      config_value: null
+      language: "fa"
+      max_samples: 45000
+      enabled: false
+
+  cleaning:
+    normalize_persian: true
+    drop_non_empty_qc_flags: true
+    drop_translation_artifacts: true
+    drop_repetition_loops: true
+    drop_unexpected_cjk: true
+    drop_uncensored_system_prompts: true
+    min_assistant_chars: 2
+    max_seq_length: 2048
+    # Approximate fallback chars-per-token when tokenizer is unavailable in offline unit tests
+    fallback_chars_per_token_fa: 2.2
+    fallback_chars_per_token_en: 3.8
+    deduplicate: true
+
+  split:
+    val_ratio: 0.05
+    min_val_samples: 50
+    max_val_samples: 500
+    seed: 42
+
+  thinking_protocol:
+    think_open_tag: "<think>"
+    think_close_tag: "</think>"
+    system_prompt_direct_fa: >-
+      تو دستیار هوشمند فارسی‌زبان AAIP هستی. به زبان فارسی روان، دقیق، شفاف و طبیعی پاسخ بده
+      و در گفتگوهای چندنوبتی پیوستگی بحث را حفظ کن.
+    system_prompt_thinking_fa: >-
+      تو دستیار هوشمند فارسی‌زبان AAIP هستی. پیش از ارائه پاسخ نهایی، مسئله را گام‌به‌گام و
+      دقیق در بلوک <think>...</think> تحلیل کن، فرضیات و مثال‌های نقض احتمالی را بسنج و سپس
+      پاسخ نهایی را به زبان فارسی روان، شفاف و مستند بنویس.
+    system_prompt_direct_en: >-
+      You are AAIP, a helpful, accurate, and clear AI assistant. Maintain multi-turn conversation
+      coherence and answer directly and concisely.
+    system_prompt_thinking_en: >-
+      You are AAIP, a helpful and rigorous AI assistant. Think step by step inside <think>...</think>
+      before giving your final clear and accurate answer.
+
+lora:
+  r: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  bias: "none"
+  task_type: "CAUSAL_LM"
+  target_modules:
+    - "q_proj"
+    - "k_proj"
+    - "v_proj"
+    - "o_proj"
+    - "gate_proj"
+    - "up_proj"
+    - "down_proj"
+
+training:
+  # Precision is auto-detected from CUDA compute capability >= 8 (Ampere+)
+  # T4/P100: fp32 base load + fp16 AMP; L4/A100: native bf16; CPU: fp32 smoke test
+  precision_mode: "auto"
+  response_only_loss: true
+  num_train_epochs: 2
+  per_device_train_batch_size: 2
+  per_device_eval_batch_size: 2
+  gradient_accumulation_steps: 8
+  learning_rate: 2.0e-4
+  weight_decay: 0.01
+  warmup_ratio: 0.05
+  lr_scheduler_type: "cosine"
+  max_grad_norm: 1.0
+  gradient_checkpointing: true
+  logging_steps: 20
+  eval_steps: 200
+  save_steps: 200
+  save_total_limit: 3
+  output_dir: "outputs/phase1-lora"
+
+evaluation:
+  benchmark_path: "eval/phase1_persian_thinking_benchmark.jsonl"
+  max_new_tokens: 768
+  temperature: 0.3
+  top_p: 0.9
+  repetition_penalty: 1.1
