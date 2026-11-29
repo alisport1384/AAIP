@@ -302,4 +302,21 @@
   - اصلاح `_SIMPLE_GREETING_RE` و `_ANALYTICAL_CUE_RE` در `src/aaip/inference/chat_engine.py` با negative lookahead روی `چطور(?!ه|ی|ین|ید)` برای جلوگیری از تفکر نابه‌جا روی احوالپرسی‌های فارسی.
 - **دابل‌چک با مثال نقض:** افزودن `test_should_deep_think_does_not_trigger_on_compound_persian_greetings` (**۱۲۳/۱۲۳ تست** پاس‌شده)، کامپایل، اسکن امنیتی و پوش به `origin/main`.
 
+---
+
+## دوره ۱۶ — ثبت تأیید رسمی `AAIP-v1` (۶ از ۶ ✅ APPROVED) و ممیزی پیش‌پرواز نوت‌بوک فاز ۲ (`AAIP-v2` + `GGUF`)
+- **تاریخ:** ۲۰۲۶-۱۱-۲۹
+- **تأیید رسمی گام ۱.۴ از لاگ زنده (`لاگ-4.txt`):**
+  - گیت انتشار `AAIP-Qwen2.5-0.5B-v1` با **۶ از ۶ معیار (`✅ APPROVED FOR RELEASE`)** بدون هیچ دیسکانکتی تأیید شد:
+    - نرخ قبولی ساختاری کل: `40.0% ← 86.7%` (**+46.7%**)
+    - تفکر عمیق در سوالات تحلیلی: `0.0% ← 76.5%` (**+76.5%**)
+    - سلامت تگ‌های `<think>...</think>`: `93.3%` | خلوص فارسی در `<think>`: `100.0%` | پاسخ مستقیم سوالات ساده: `100.0%`
+    - خلوص نگارش فارسی: `96.7% ← 100.0%` (میانگین نسبت حروف فارسی `98.5%`) | CJK و تکرار: `100.0%`
+- **ممیزی پیش‌پرواز گام ۲.۵ (`phase2_train_colab_kaggle.ipynb` + `configs/phase2_tool_grounding.yaml`):**
+  1. کشف کم‌بودن تعداد گام‌های گرادیان فاز ۲ در تنظیم اولیه (`86` نمونه با `grad_accum=16` ← فقط ۱۵ گام بهینه‌سازی!). با افزایش `train_p2_repeat: 5` (تولید ۲۲۱ نمونه شامل ۱۵۵ نمونه فاز ۲ + ۶۶ نمونه Replay واقعی از `AAIP_Phase1/data/train.jsonl`) و `--batch-size 1 --grad-accum 4 --epochs 4`، فاز ۲ حدود **۲۲۰ گام بهینه‌سازی** (~۸ دقیقه روی T4، بدون OOM) دریافت می‌کند.
+  2. جلوگیری از دانگرید PyTorch/Transformers در سلول ۸ GGUF (جایگزینی `-r requirements-convert_hf_to_gguf.txt` با `pip install -q gguf protobuf` + بیلد سریع `-DGGML_CUDA=OFF -j 2`).
+  3. افزودن وابستگی‌های وب‌اپ (`fastapi uvicorn pydantic httpx beautifulsoup4`) به سلول ۲ و پرش خودکار Drive (`FORCE_RETRAIN = False`) به سلول‌های ۵، ۶ و ۸.
+- **وضعیت دوره ۱۶:** ✅ ۱۲۳/۱۲۳ تست `pytest` و اسکن امنیتی پاس شد؛ آماده اجرای یک‌کلیکه گام ۲.۵ توسط کاربر.
+
+
 

@@ -43,6 +43,7 @@ def build_phase2_dataset(
     output_dir: str | Path,
     *,
     phase1_replay_file: str | Path | None = None,
+    train_p2_repeat_override: int | None = None,
     use_hf_tokenizer: bool = False,
 ) -> dict[str, Any]:
     """Build leak-free Phase 2 train.jsonl & val.jsonl with Stage-1 anti-forgetting replay."""
@@ -59,7 +60,11 @@ def build_phase2_dataset(
         min_val_samples=int(data_cfg.get("min_val_samples", 4)),
         max_val_samples=int(data_cfg.get("max_val_samples", 200)),
         phase1_replay_ratio=float(data_cfg.get("phase1_replay_ratio", 0.30)),
-        train_p2_repeat=int(data_cfg.get("train_p2_repeat", 1)),
+        train_p2_repeat=(
+            int(train_p2_repeat_override)
+            if train_p2_repeat_override is not None
+            else int(data_cfg.get("train_p2_repeat", 1))
+        ),
         seed=seed,
     )
 
@@ -161,6 +166,12 @@ def main() -> None:
         help="Optional Phase 1 train.jsonl path to sample 30% anti-forgetting replay from.",
     )
     parser.add_argument(
+        "--train-p2-repeat",
+        type=int,
+        default=None,
+        help="Optional override for Phase 2 training trajectory repeat count (1..5).",
+    )
+    parser.add_argument(
         "--use-hf-tokenizer",
         action="store_true",
         help="Count exact Qwen2.5 token lengths with AutoTokenizer.",
@@ -170,6 +181,7 @@ def main() -> None:
         config_path=args.config,
         output_dir=args.output_dir,
         phase1_replay_file=args.phase1_replay_file,
+        train_p2_repeat_override=args.train_p2_repeat,
         use_hf_tokenizer=args.use_hf_tokenizer,
     )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
