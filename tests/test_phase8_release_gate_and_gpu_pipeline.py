@@ -207,13 +207,22 @@ def test_release_gate_cli_strict_exit_codes(tmp_path: Path) -> None:
 
 def test_train_sft_and_merge_export_signatures_support_phase2_chaining() -> None:
     train_params = set(inspect.signature(run_training).parameters.keys())
-    assert {"base_model_override", "max_seq_length_override", "epochs_override"}.issubset(train_params)
+    assert {
+        "base_model_override",
+        "max_seq_length_override",
+        "epochs_override",
+        "batch_size_override",
+        "grad_accum_override",
+        "save_steps_override",
+    }.issubset(train_params)
 
     merge_params = set(inspect.signature(merge_and_export).parameters.keys())
     assert {"stage", "model_name", "eval_report_md"}.issubset(merge_params)
 
 
 def test_phase1_and_phase2_gpu_notebooks_valid_with_2026_torchao_fix_and_zero_secrets() -> None:
+    import yaml
+
     secret_re = re.compile(r"(?:ghp_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{20,}|sk-[A-Za-z0-9]{20,})")
     for nb_name in ("phase1_train_colab_kaggle.ipynb", "phase2_train_colab_kaggle.ipynb"):
         path = REPO_ROOT / "notebooks" / nb_name
@@ -224,5 +233,16 @@ def test_phase1_and_phase2_gpu_notebooks_valid_with_2026_torchao_fix_and_zero_se
         joined = "\n".join("".join(c.get("source", [])) for c in nb["cells"])
         assert "pip uninstall -y torchao" in joined
         assert "CUDA_VISIBLE_DEVICES=0" in joined
+        assert "PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True" in joined
+        assert "--batch-size 1" in joined
+        assert "--save-steps 40" in joined
         assert "aaip.eval.release_gate" in joined
         assert "aaip.training.merge_export" in joined
+
+    # Verify T4 Qwen2.5 151,936-vocab OOM guards in both YAML configs
+    for cfg_name in ("phase1_persian_thinking.yaml", "phase2_tool_grounding.yaml"):
+        cfg = yaml.safe_load((REPO_ROOT / "configs" / cfg_name).read_text(encoding="utf-8"))["training"]
+        assert cfg["per_device_train_batch_size"] == 1
+        assert cfg["gradient_accumulation_steps"] == 16
+        assert cfg["group_by_length"] is True
+        assert cfg["save_steps"] <= 50

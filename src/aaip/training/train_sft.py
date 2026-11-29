@@ -67,17 +67,19 @@ def build_training_arguments_kwargs(
 ) -> dict[str, Any]:
     """Construct transformers-version-safe TrainingArguments kwargs (4.46 through 5.x)."""
     eval_key = "eval_strategy" if "eval_strategy" in available_param_names else "evaluation_strategy"
-    eval_steps = 5 if smoke_test else int(train_cfg.get("eval_steps", 200))
-    save_steps = 5 if smoke_test else int(train_cfg.get("save_steps", 200))
+    eval_steps = 5 if smoke_test else int(train_cfg.get("eval_steps", 100))
+    save_steps = 5 if smoke_test else int(train_cfg.get("save_steps", 50))
     logging_steps = 1 if smoke_test else int(train_cfg.get("logging_steps", 20))
 
     kwargs: dict[str, Any] = {
         "output_dir": output_dir,
         "num_train_epochs": 1 if smoke_test else float(train_cfg.get("num_train_epochs", 2)),
         "max_steps": 3 if smoke_test else int(train_cfg.get("max_steps", -1)),
-        "per_device_train_batch_size": 1 if smoke_test else int(train_cfg.get("per_device_train_batch_size", 2)),
-        "per_device_eval_batch_size": 1 if smoke_test else int(train_cfg.get("per_device_eval_batch_size", 2)),
-        "gradient_accumulation_steps": 1 if smoke_test else int(train_cfg.get("gradient_accumulation_steps", 8)),
+        "per_device_train_batch_size": 1 if smoke_test else int(train_cfg.get("per_device_train_batch_size", 1)),
+        "per_device_eval_batch_size": 1 if smoke_test else int(train_cfg.get("per_device_eval_batch_size", 1)),
+        "gradient_accumulation_steps": 1 if smoke_test else int(train_cfg.get("gradient_accumulation_steps", 16)),
+        "eval_accumulation_steps": int(train_cfg.get("eval_accumulation_steps", 1)),
+        "group_by_length": False if smoke_test else bool(train_cfg.get("group_by_length", True)),
         "learning_rate": float(train_cfg.get("learning_rate", 2e-4)),
         "weight_decay": float(train_cfg.get("weight_decay", 0.01)),
         "warmup_ratio": float(train_cfg.get("warmup_ratio", 0.05)),
@@ -189,6 +191,10 @@ def run_training(
     base_model_override: str | None = None,
     max_seq_length_override: int | None = None,
     epochs_override: float | None = None,
+    batch_size_override: int | None = None,
+    grad_accum_override: int | None = None,
+    save_steps_override: int | None = None,
+    eval_steps_override: int | None = None,
     output_dir: str | None = None,
     precision_mode: str | None = None,
     resume_from_checkpoint: str | None = None,
@@ -209,6 +215,14 @@ def run_training(
     train_cfg = dict(yaml_cfg["training"])
     if epochs_override is not None:
         train_cfg["num_train_epochs"] = float(epochs_override)
+    if batch_size_override is not None:
+        train_cfg["per_device_train_batch_size"] = int(batch_size_override)
+    if grad_accum_override is not None:
+        train_cfg["gradient_accumulation_steps"] = int(grad_accum_override)
+    if save_steps_override is not None:
+        train_cfg["save_steps"] = int(save_steps_override)
+    if eval_steps_override is not None:
+        train_cfg["eval_steps"] = int(eval_steps_override)
 
     base_model_id = str(base_model_override or model_cfg["base_model_id"])
     max_length = (
@@ -349,6 +363,10 @@ def main() -> None:
     )
     parser.add_argument("--max-seq-length", type=int, default=None)
     parser.add_argument("--epochs", type=float, default=None)
+    parser.add_argument("--batch-size", type=int, default=None)
+    parser.add_argument("--grad-accum", type=int, default=None)
+    parser.add_argument("--save-steps", type=int, default=None)
+    parser.add_argument("--eval-steps", type=int, default=None)
     parser.add_argument("--output-dir", type=str, default=None)
     parser.add_argument(
         "--precision",
@@ -372,6 +390,10 @@ def main() -> None:
         base_model_override=args.base_model,
         max_seq_length_override=args.max_seq_length,
         epochs_override=args.epochs,
+        batch_size_override=args.batch_size,
+        grad_accum_override=args.grad_accum,
+        save_steps_override=args.save_steps,
+        eval_steps_override=args.eval_steps,
         output_dir=args.output_dir,
         precision_mode=args.precision,
         resume_from_checkpoint=args.resume_from_checkpoint,

@@ -258,4 +258,16 @@
   - ساخت راهنمای فوق‌ساده و غیرفنی فارسی `docs/13-simple-step-by-step-guide-fa.md` شامل لینک‌های مستقیم یک‌کلیکه `Open in Colab` برای هر سه مسیر (اجرای فوری وب‌اپ، آموزش `AAIP-v1` و آموزش `AAIP-v2` + `GGUF`) و آموزش ۴کلیکی ساخت توکن `Write` هاگینگ‌فیس.
   - به‌روزرسانی `README.md` با لینک‌های مستقیم Colab و شمارش دقیق ۱۲۱ تست، به‌روزرسانی `docs/02-master-roadmap.md` و `deploy/huggingface_space_README.md` (افزودن راهنمای اتصال `GGUF`/`huggingface` و ابزار تک‌دستوری `push_hf_space`).
 - **دابل‌چک با مثال نقض:** اجرای مجدد `pytest` (۱۲۱/۱۲۱)، `push_hf_space --dry-run` (تأیید سالم‌بودن YAML در `deploy/huggingface_space_README.md` و گنجاندن `docs/13`) و اسکن ضدنشت امنیتی (`SECURITY_SCAN_OK`).
-- **وضعیت دوره ۱۲:** ✅ تأیید و پوش به `origin/main`.
+- **وضعیت دوره ۱۲:** ✅ تأیید و پوش به `origin/main` (کامیت `f1adade`).
+
+---
+
+## دوره ۱۳ — رفع واقعی مشکل `CUDACachingAllocator` OOM و قطع‌شدن Colab T4 بر اساس لاگ زنده کاربر
+- **تاریخ:** ۲۰۲۶-۱۱-۲۹
+- **تحلیل لاگ زنده Colab T4 (`لاگ.txt`):**
+  - کشف علت اصلی ۵ هشدار `CUDACachingAllocator.cpp:3934 memory allocation failed with OOM ... trying to allocate 2,480,930,816 bytes`: به‌دلیل واژگان بزرگ `Qwen2.5` (`151,936` توکن)، `batch_size=2` در طول `2048` یک تانسور logits حدود **۲.۴۹ گیگابایت** (و دو برابر در backward) می‌ساخت و T4 را با کمتر از ۷۰۰ مگابایت حافظه آزاد روی لبه کرش نگه می‌داشت.
+  - همچنین `save_steps=200` (هر ~۲۵ دقیقه) و زمان تخمینی ۳ ساعت و ۱۸ دقیقه روی T4 رایگان باعث می‌شد در صورت قطع‌شدن Colab پیش از گام ۲۰۰، پیشرفت اولیه ذخیره نشود.
+- **اصلاحات اعمال‌شده (هم‌تراز با سرچ وب ۲۰۲۶ `OpenRLHF #1422` و `Grandpa PR #50`):**
+  - تغییر `per_device_train_batch_size: 1` + `gradient_accumulation_steps: 16` (حفظ دقیق Batch موثر ۱۶، نصف‌شدن پیک حافظه logits به ~۱.۲۴ گیگابایت) + `eval_accumulation_steps: 1` + `group_by_length: true` در `configs/phase1_persian_thinking.yaml`، `configs/phase2_tool_grounding.yaml` و `src/aaip/training/train_sft.py`.
+  - کاهش `save_steps` به **`40`** در نوت‌بوک‌ها (ذخیره چک‌پوینت روی Google Drive هر ~۳–۴ دقیقه) + فعال‌سازی `PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True` + پرش خودکار از دانلود/ساخت مجدد دیتاست در صورت وجود در Drive + حالت بهینه `FAST_T4_MODE = True` (۱ ایپاک کامل ~۶۰ دقیقه).
+- **دابل‌چک با مثال نقض:** تأیید کل ۱۲۱ تست `pytest` (همراه با تست‌های رگرسیون ضد-OOM روی هر دو کانفیگ و هر دو نوت‌بوک)، کامپایل کامل و اسکن امنیتی (`SECURITY_SCAN_OK`) و پوش فوری به `origin/main` تا کاربر با یک `Runtime ← Run all` مجدد نسخه اصلاح‌شده را دریافت کند.
