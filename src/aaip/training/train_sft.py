@@ -143,12 +143,24 @@ def _tokenize_split(
     total_tokens = 0
     total_supervised = 0
 
-    for idx, row in enumerate(rows):
+    verified_plain = False
+    verified_with_tools = False
+    for row in rows:
+        row_tools = row.get("tools") or None
+        do_verify = False
+        if verify_first:
+            if row_tools and not verified_with_tools:
+                do_verify = True
+                verified_with_tools = True
+            elif not row_tools and not verified_plain:
+                do_verify = True
+                verified_plain = True
         feat = build_masked_example(
             row["messages"],
             tokenizer,
+            tools=row_tools,
             max_length=max_length,
-            verify_against_template=(verify_first and idx == 0),
+            verify_against_template=do_verify,
         )
         if feat is None:
             dropped_over_len += 1

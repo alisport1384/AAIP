@@ -103,4 +103,27 @@
   2. **باگ ۲ (`chat_engine.py`):** سقف ثابت ۹۰۰ کاراکتر برای خلاصه حافظه در پنجره فشرده (`max_context_tokens=320`) باعث عبور از سقف توکن می‌شد ← با سقف پویا (~۲۵٪ پنجره) + نگهبان نهایی برش خلاصه اصلاح شد.
   3. **باگ ۳ (`chat_engine.py`):** `parse_mode_directive` با `" ".join(cleaned.split())` خطوط جدید و تورفتگی کد پایتون کاربر را خراب می‌کرد ← به پاک‌سازی حفظ‌کننده `\n` و تورفتگی اصلاح شد.
   4. **باگ ۴ (`thinking_booster.py`):** بذرهای طلایی با `seed_repeat=2` داخل سطل `fa_think` دوباره ۳× Oversample می‌شدند (`6×`) ← با تفکیک سطل `seed_fa_think` دقیقاً در سقف `seed_repeat` قفل شدند.
-- **وضعیت دوره ۴:** ✅ تمام ۳۵ تست `pytest`، تست CLI، Smoke Test و اسکن امنیتی پاس شد؛ آماده پوش به `origin/main`.
+- **وضعیت دوره ۴:** ✅ تمام ۳۵ تست `pytest`، تست CLI، Smoke Test و اسکن امنیتی پاس شد؛ پوش به `origin/main` (کامیت `bde35be`).
+
+---
+
+## دوره ۵ — فاز ۲: اسکیما و پارسر ابزارهای Qwen2.5، ماسک ضدتوهم `<tool_response>`، بسته طلایی ۳۶تایی و ارزیاب فاز ۲
+- **تاریخ:** ۲۰۲۶-۱۱-۲۹
+- **سرچ وب و ممیزی رسمی انجام‌شده:**
+  - واکشی و بررسی مستقیم `chat_template` رسمی در `Qwen/Qwen2.5-0.5B-Instruct/raw/main/tokenizer_config.json` (بخش `# Tools`، `<tool_call>`، و گروه‌بندی نوبت‌های `role="tool"` درون `<|im_start|>user\n<tool_response>...`).
+  - بررسی پژوهش‌های ۲۰۲۵–۲۰۲۶ روی آموزش ابزار برای مدل‌های کوچک (`makltd123/continual-lm`، `evanghost225/continual-rl-qwen2.5-0.5b`، `rohithsuresh21/ToolCall`، `arXiv:2609.22194`، `khurram-uworx/Nivara #382`): الزام ماسک‌کردن ۱۰۰٪ `<tool_response>` به `-100` (پیشگیری از توهم خروجی ابزار)، Replay ~۳۰٪ فاز ۱ برای حفظ ≥۹۴٪ فارسی/تفکر، و تفکیک پارسر سخت‌گیرانه (آموزش/بنچمارک) از پارسر منعطف (اجرا).
+- **تغییرات و فایل‌های ساخته‌شده / ارتقایافته:**
+  - `src/aaip/tools/{__init__,schemas,parser}.py` (۴ اسکیمای هسته‌ای AAIP، اعتبارسنج سخت/منعطف و پارسر مصون از بلوک‌های کد)
+  - ارتقای `src/aaip/training/loss_masking.py` و `train_sft.py` با تطابق بایت‌به‌بایت با قالب ابزارهای رسمی Qwen2.5 و ماسک کامل `-100` روی `<tools>` و `<tool_response>` (حتی در برابر Prompt Injection درون خروجی ابزار).
+  - `data/seeds/phase2_tool_grounding_seeds.jsonl` (۳۶ مسیر طلایی شامل RAG تک/چندمرحله‌ای، امتناع در نبود سند، وب زنده، تطبیق اختلاف و توافق، ماشین‌حساب، زنجیره‌های چندابزاری، بازیابی خطا و ۵ کنترل منفی بدون ابزار).
+  - `src/aaip/data/phase2_dataset_builder.py`، `src/aaip/training/prepare_phase2_data.py` و `configs/phase2_tool_grounding.yaml` (ترتیب ضدنشت + ترکیب خودکار ~۳۰٪ Replay فاز ۱).
+  - `eval/phase2_tool_grounding_benchmark.jsonl` (۲۴ سناریو) و `src/aaip/eval/evaluate_phase2.py`.
+  - `docs/06-phase2-tool-calling-and-grounding-spec.md` + به‌روزرسانی `docs/02-master-roadmap.md`، `README.md` و `docs/CHANGELOG.md`.
+  - `tests/test_phase2_tools_and_grounding.py` (مجموع کل تست‌ها: ۴۱ تست).
+- **دابل‌چک با مثال نقض (۵ باگ واقعی کشف و اصلاح شد):**
+  1. **باگ ۱ (`phase2_dataset_builder.py`):** برآورد طول کل رشته با نرخ فارسی `2.1` باعث بیش‌برآورد ۲ برابری بخش JSON انگلیسی `<tools>` و حذف اشتباه مسیر چندمرحله‌ای `p2-rec-04` می‌شد ← با برآوردگر آگاه به اسکریپت اصلاح شد و هر ۳۶ بذر طلایی پاس شدند.
+  2. **باگ ۲ (`evaluate_phase2.py`):** مدل متوهم که هم‌زمان «یافت نشد» و یک شماره حساب ساختگی می‌نوشت در تست امتناع قبول می‌شد ← با نگهبان تشخیص اعداد ساختگی (`>= 4` رقم غیرموجود در پرامپت) اصلاح شد.
+  3. **باگ ۳ (`evaluate_phase2.py`):** شرط `.issubset()` به مدل اجازه فراخوانی شات‌گانی ابزارهای بی‌ربط کنار ابزار درست را می‌داد ← به برابری دقیق مجموعه ابزارها (`==`) اصلاح شد.
+  4. **باگ ۴ (`phase2_dataset_builder.py`):** داده دارای `<tool_call>` درون‌متنی و پشت آن `role="tool"` به اشتباه `orphan_tool_response` رد می‌شد ← با نرمال‌سازی خودکار به `tool_calls` ساختارمند اصلاح شد.
+  5. **باگ ۵ (`tools/schemas.py`):** `float('nan')` و `float('inf')` به‌عنوان عدد معتبر در `calculate.variables` پذیرفته می‌شدند ← با `math.isfinite()` مسدود شدند.
+- **وضعیت دوره ۵:** ✅ ۴۱ از ۴۱ تست `pytest`، ساخت دیتاست فاز ۲، کامپایل کامل و اسکن امنیتی پاس شد؛ آماده پوش به `origin/main` و ورود به **فاز ۳ (موتور RAG عمیق فارسی)** در دوره بعد.

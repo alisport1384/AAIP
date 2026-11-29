@@ -1,0 +1,73 @@
+# AAIP — Phase 2 Configuration: Tool Calling, RAG Grounding, Reconciliation & Calculator SFT
+# Stage 2 starts from the merged Phase 1 checkpoint (`AAIP-Qwen2.5-0.5B-v1`) and mixes
+# ~30% Phase-1 Persian/Deep-Thinking replay to preserve >=94% of Stage-1 fluency & reasoning.
+
+project:
+  name: "AAIP-Phase2-Tool-Grounding"
+  version: "2.0.0"
+  seed: 42
+
+model:
+  # Recommended: point `base_model_id` to your merged Phase 1 bf16/fp16 model directory
+  # (e.g. "outputs/aaip-phase1-merged-bf16") once Phase 1 training completes.
+  # Defaults to official base model for standalone testing / smoke runs.
+  base_model_id: "Qwen/Qwen2.5-0.5B-Instruct"
+  tokenizer_id: "Qwen/Qwen2.5-0.5B-Instruct"
+  # 3072 tokens accommodates multi-step RAG + Web + Reconcile tool trajectories without truncation
+  max_seq_length: 3072
+
+data:
+  phase2_files:
+    - "data/seeds/phase2_tool_grounding_seeds.jsonl"
+  # Anti-forgetting replay pool (override with --phase1-replay-file data/processed/phase1/train.jsonl in full runs)
+  default_phase1_replay_file: "data/seeds/persian_deep_thinking_seeds.jsonl"
+  phase1_replay_ratio: 0.30
+  train_p2_repeat: 2
+  min_persian_ratio_in_think: 0.65
+  val_ratio: 0.15
+  min_val_samples: 4
+  max_val_samples: 200
+
+lora:
+  r: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  bias: "none"
+  task_type: "CAUSAL_LM"
+  target_modules:
+    - "q_proj"
+    - "k_proj"
+    - "v_proj"
+    - "o_proj"
+    - "gate_proj"
+    - "up_proj"
+    - "down_proj"
+
+training:
+  output_dir: "outputs/phase2-qwen25-05b-tools-lora"
+  precision_mode: "auto"
+  num_train_epochs: 3
+  per_device_train_batch_size: 2
+  per_device_eval_batch_size: 2
+  gradient_accumulation_steps: 8
+  # Lower LR than Phase 1 (1e-4 vs 2e-4) to preserve Stage-1 Persian & <think> weights cleanly
+  learning_rate: 1.0e-4
+  weight_decay: 0.01
+  warmup_ratio: 0.05
+  lr_scheduler_type: "cosine"
+  max_grad_norm: 1.0
+  gradient_checkpointing: true
+  logging_steps: 10
+  eval_steps: 50
+  save_steps: 50
+  save_total_limit: 3
+
+evaluation:
+  benchmark_path: "eval/phase2_tool_grounding_benchmark.jsonl"
+  max_new_tokens: 512
+  # Lower temperature during structured tool selection for reliable JSON arguments
+  tool_temperature: 0.25
+  tool_top_p: 0.90
+  answer_temperature: 0.50
+  answer_top_p: 0.85
+  repetition_penalty: 1.08

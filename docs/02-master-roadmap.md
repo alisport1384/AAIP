@@ -16,7 +16,7 @@
   │  ├── گام ۱.۳: بوستر تفکر عمیق فارسی، بسته طلایی ۲۴تایی و موتور گفتگوی پیوسته  [تکمیل در دوره ۴]
   │  └── گام ۱.۴: اجرای آموزش آنلاین روی GPU، ارزیابی قبل/بعد و انتشار v1        [آماده اجرا]
   ▼
-فاز ۲: فاین‌تیون مرحله دوم (Tool Calling + پایبندی RAG + قالب تطبیق + ارجاع به ماشین‌حساب)
+فاز ۲: فاین‌تیون مرحله دوم (Tool Calling + پایبندی RAG + قالب تطبیق + ارجاع به ماشین‌حساب) [کد/داده/ارزیاب تکمیل در دوره ۵]
   │
   ▼
 فاز ۳: موتور RAG عمیق فارسی (BGE-M3 Hybrid + Reranker + Chunking فارسی + Multi-hop Deep RAG)
@@ -113,17 +113,18 @@
 
 ---
 
-### فاز ۲ — فاین‌تیون مرحله دوم (فراخوانی ابزار، پایبندی RAG، تطبیق و ماشین‌حساب)
-**هدف:** آموزش مدل `v1` (با آداپتور مرحله دوم یا Curriculum SFT) برای همکاری دقیق با ابزارهای اپلیکیشن در محیط فارسی.
+### فاز ۲ — فاین‌تیون مرحله دوم (فراخوانی ابزار، پایبندی RAG، تطبیق و ماشین‌حساب) ✅ *(زیرساخت، داده طلایی، پایپ‌لاین و ارزیاب تکمیل در دوره ۵)*
+**هدف:** آموزش مدل `v1` (با آداپتور مرحله دوم یا Curriculum SFT) برای همکاری دقیق با ابزارهای اپلیکیشن در محیط فارسی بدون افت مهارت‌های فاز ۱.
 
-- **گام ۲.۱:** تعریف اسکیما و قرارداد دقیق ۴ ابزار اصلی در قالب JSON سازگار با `<tool_call>` کوئن:
+- **گام ۲.۱ ✅:** تعریف اسکیمای رسمی Qwen2.5/OpenAI و اعتبارسنج سخت‌گیرانه/منعطف ۴ ابزار هسته‌ای (`src/aaip/tools/schemas.py`, `src/aaip/tools/parser.py`):
   1. `rag_search(query, top_k, hops, filters)`
-  2. `web_search(query, engines, recency_days)`
+  2. `web_search(query, engines, recency_days, max_results)`
   3. `reconcile_facts(claim, rag_evidence, web_evidence)`
-  4. `calculate(expression, variables)`
-- **گام ۲.۲:** تولید و پاک‌سازی دیتاست فارسی-دوزبانه Tool Calling + RAG Grounding (شامل نمونه‌های «سند کافی نیست ← اعلام عدم قطعیت»، نمونه‌های «تناقض بین RAG و وب ← گزارش اختلاف»، و نمونه‌های «محاسبه ← صدازدن `calculate`»).
-- **گام ۲.۳:** فاین‌تیون مرحله ۲ روی پایه `v1` با حفظ ~۳۰٪ داده‌های فاز ۱ (Replay) برای جلوگیری از افت فارسی و تفکر.
-- **گام ۲.۴:** بنچمارک Tool-Call Schema Validity (هدف ≥ ۹۵٪)، دقت انتخاب ابزار (هدف ≥ ۹۰٪) و امتناع از توهم در نبود سند.
+  4. `calculate(expression, variables, precision)`
+- **گام ۲.۲ ✅:** تولید بسته طلایی ۳۶تایی فارسی-دوزبانه Tool Calling + RAG Grounding + Refusal + Conflict Reconciliation + Calculator + Error Recovery + No-Tool Controls (`data/seeds/phase2_tool_grounding_seeds.jsonl`) و پایپ‌لاین ضدنشت (`phase2_dataset_builder.py`, `prepare_phase2_data.py`).
+- **گام ۲.۳ ✅:** ارتقای `loss_masking.py` و `train_sft.py` با تطابق بایت‌به‌بایت قالب رسمی `Qwen2.5` (ماسک کامل `-100` روی `<tools>` و `<tool_response>`) + پیکربندی `configs/phase2_tool_grounding.yaml` با ~۳۰٪ Replay فاز ۱ و نرخ یادگیری `1e-4`.
+- **گام ۲.۴ ✅:** بنچمارک ۲۴تایی و ارزیاب خودکار (`eval/phase2_tool_grounding_benchmark.jsonl`, `evaluate_phase2.py`) برای سنجش Tool-Call Schema Validity (هدف ≥ ۹۵٪)، دقت انتخاب ابزار (هدف ≥ ۹۰٪)، صفر توهم `<tool_response>`، و امتناع صادقانه در نبود سند + مستندسازی در `docs/06-phase2-tool-calling-and-grounding-spec.md` (**۴۱ تست `pytest` پاس**).
+- **گام ۲.۵ (اجرای GPU پس از گام ۱.۴):** اجرای آموزش مرحله دوم روی پایه `AAIP-v1` در Colab/Kaggle و ثبت نتایج مقایسه‌ای `v1` در برابر `v2`.
 
 ---
 

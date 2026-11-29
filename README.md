@@ -22,6 +22,7 @@
 | [`docs/03-phase1-persian-thinking-spec.md`](docs/03-phase1-persian-thinking-spec.md) | مشخصات فنی دقیق فاز ۱: ترکیب دیتاست‌های فارسی و تفکر، قوانین پاک‌سازی، پروتکل `<think>`، تنظیمات LoRA و بنچمارک ارزیابی |
 | [`docs/04-phase1-training-and-colab-guide.md`](docs/04-phase1-training-and-colab-guide.md) | راهنمای فنی گام ۱.۲: آموزش LoRA ایمن (T4/Ampere/CPU)، ماسک Assistant-Only، ادغام `bf16/fp16` و اجرا روی Colab/Kaggle |
 | [`docs/05-phase1-deep-thinking-and-chat-engine.md`](docs/05-phase1-deep-thinking-and-chat-engine.md) | راهنمای فنی گام ۱.۳: بوستر ضدنشت تفکر عمیق فارسی، بسته طلایی ۲۴تایی، موتور گفتگوی پیوسته چندنوبتی و دابل‌چک دوره ۴ |
+| [`docs/06-phase2-tool-calling-and-grounding-spec.md`](docs/06-phase2-tool-calling-and-grounding-spec.md) | راهنمای فنی فاز ۲: قرارداد ۴ ابزار هسته‌ای Qwen2.5، ماسک ضدتوهم `<tool_response>`، بسته طلایی ۳۶تایی، Replay ۳۰٪ و دابل‌چک دوره ۵ |
 | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | گزارش دقیق تمام دوره‌های فعالیت (سرچ ← تحلیل ← ساخت ← دابل‌چک با مثال نقض) |
 
 ---
@@ -36,10 +37,12 @@ AAIP/
 ├── .gitignore
 ├── .env.example
 ├── configs/
-│   └── phase1_persian_thinking.yaml       # تنظیمات فاز ۱ (دیتاست، پاک‌سازی، بوست تفکر، LoRA)
+│   ├── phase1_persian_thinking.yaml       # تنظیمات فاز ۱ (دیتاست، پاک‌سازی، بوست تفکر، LoRA)
+│   └── phase2_tool_grounding.yaml         # تنظیمات فاز ۲ (ابزارها، RAG Grounding، Replay 30%)
 ├── data/
 │   └── seeds/
-│       └── persian_deep_thinking_seeds.jsonl  # بسته طلایی ۲۴تایی تفکر عمیق، مثال نقض و مکالمه فارسی
+│       ├── persian_deep_thinking_seeds.jsonl  # بسته طلایی ۲۴تایی تفکر عمیق، مثال نقض و مکالمه فارسی
+│       └── phase2_tool_grounding_seeds.jsonl  # بسته طلایی ۳۶تایی فراخوانی ابزار، RAG، تطبیق و ماشین‌حساب
 ├── docs/
 │   ├── 00-requirements-and-rules.md
 │   ├── 01-initial-research-and-training-strategy.md
@@ -47,9 +50,11 @@ AAIP/
 │   ├── 03-phase1-persian-thinking-spec.md
 │   ├── 04-phase1-training-and-colab-guide.md
 │   ├── 05-phase1-deep-thinking-and-chat-engine.md
+│   ├── 06-phase2-tool-calling-and-grounding-spec.md
 │   └── CHANGELOG.md
 ├── eval/
-│   └── phase1_persian_thinking_benchmark.jsonl  # بنچمارک ۳۰تایی فارسی، تفکر عمیق و مثال نقض
+│   ├── phase1_persian_thinking_benchmark.jsonl  # بنچمارک ۳۰تایی فارسی، تفکر عمیق و مثال نقض
+│   └── phase2_tool_grounding_benchmark.jsonl    # بنچمارک ۲۴تایی ابزارها، RAG Grounding، تطبیق و امتناع
 ├── notebooks/
 │   └── phase1_train_colab_kaggle.ipynb    # نوت‌بوک یک‌کلیکه آموزش آنلاین روی Colab / Kaggle
 ├── src/
@@ -59,23 +64,30 @@ AAIP/
 │       │   ├── persian_cleaner.py         # پاک‌سازی فارسی با محافظت خطی از بلوک‌های کد
 │       │   ├── thinking_formatter.py      # پروتکل <think> بدون دوبل‌تگ و مدیریت System Prompt
 │       │   ├── thinking_booster.py        # گیت خلوص فارسی در <think>، حذف تاریخچه و بالانس ضدنشت
-│       │   └── dataset_builder.py         # لودر ایمن دیتاست‌های HF و فیلتر طول توکن و کیفیت
+│       │   ├── dataset_builder.py         # لودر ایمن دیتاست‌های HF و فیلتر طول توکن و کیفیت
+│       │   └── phase2_dataset_builder.py  # اعتبارسنجی مسیرهای ابزار و ترکیب ضدنشت Replay ۳۰٪
+│       ├── tools/
+│       │   ├── schemas.py                 # اسکیمای رسمی ۴ ابزار AAIP و اعتبارسنج سخت/منعطف
+│       │   └── parser.py                  # پارسر <tool_call> و کشف توهم <tool_response>
 │       ├── training/
 │       │   ├── precision.py               # تشخیص ایمن T4/P100 در برابر Ampere+ (bf16/fp16)
-│       │   ├── loss_masking.py            # ماسک دقیق Assistant-Only ChatML چندنوبتی
-│       │   ├── prepare_phase1_data.py     # CLI ساخت دیتاست پاک‌سازی‌شده + بوست تفکر (فقط روی train)
-│       │   ├── train_sft.py               # CLI آموزش LoRA با Auto-Resume
+│       │   ├── loss_masking.py            # ماسک دقیق Assistant-Only ChatML + ابزارها (تطابق رسمی Qwen2.5)
+│       │   ├── prepare_phase1_data.py     # CLI ساخت دیتاست پاک‌سازی‌شده فاز ۱ + بوست تفکر
+│       │   ├── prepare_phase2_data.py     # CLI ساخت دیتاست ضدنشت فاز ۲ + Replay ۳۰٪ فاز ۱
+│       │   ├── train_sft.py               # CLI آموزش LoRA (فاز ۱ و فاز ۲) با Auto-Resume
 │       │   └── merge_export.py            # ادغام fp32 و خروجی bf16/fp16 با تست NaN و Logits
 │       ├── inference/
 │       │   ├── session_store.py           # ذخیره اتمی جلسات گفتگو (جداسازی UI thinking از prompt)
 │       │   ├── chat_engine.py             # موتور گفتگوی پیوسته چندنوبتی + خلاصه‌سازی چرخشی + /think
 │       │   └── chat_cli.py                # رابط تعاملی ترمینال برای گفتگوی ادامه‌دار فارسی
 │       └── eval/
-│           └── evaluate_phase1.py         # ارزیابی مقایسه‌ای Base در برابر AAIP-v1 (+ خلوص <think>)
+│           ├── evaluate_phase1.py         # ارزیابی مقایسه‌ای فاز ۱ (+ خلوص <think>)
+│           └── evaluate_phase2.py         # ارزیابی مقایسه‌ای فاز ۲ (ابزارها، ارجاع، تطبیق، امتناع)
 └── tests/
-    ├── test_phase1_data_pipeline.py       # تست‌های واحد و مثال‌های نقض گام ۱.۱
-    ├── test_phase1_training_and_eval.py   # تست‌های واحد و مثال‌های نقض گام ۱.۲
-    └── test_phase1_booster_and_chat_engine.py # تست‌های واحد و مثال‌های نقض گام ۱.۳ (۳۵ تست کل)
+    ├── test_phase1_data_pipeline.py           # تست‌های واحد و مثال‌های نقض گام ۱.۱
+    ├── test_phase1_training_and_eval.py       # تست‌های واحد و مثال‌های نقض گام ۱.۲
+    ├── test_phase1_booster_and_chat_engine.py # تست‌های واحد و مثال‌های نقض گام ۱.۳
+    └── test_phase2_tools_and_grounding.py     # تست‌های واحد و مثال‌های نقض فاز ۲ (۴۱ تست کل)
 ```
 
 ---
@@ -88,7 +100,9 @@ AAIP/
   - [x] گام ۱.۲: اسکریپت آموزش LoRA (سازگار با T4 / Ampere / CPU Smoke-test)، ماسک Assistant-Only، ادغام وزن‌ها به `bf16/fp16`، ارزیابی خودکار و نوت‌بوک یک‌کلیکه Colab/Kaggle
   - [x] گام ۱.۳ (بسته تقویت تفکر فارسی + موتور گفتگوی پیوسته): بسته طلایی ۲۴تایی تفکر عمیق فارسی، بوستر ضدنشت با گیت خلوص فارسی داخل `<think>`، موتور گفتگوی چندنوبتی پیوسته (`SessionStore`, `ContextWindowManager`, `AAIPChatEngine`, `chat_cli`) و معیار `thinking_persian_purity_rate`
   - [ ] گام ۱.۴: اجرای واقعی آموزش آنلاین روی GPU (با نوت‌بوک Colab/Kaggle)، ثبت نتایج قبل/بعد و انتشار مدل `AAIP-Qwen2.5-0.5B-v1`
-- [ ] **فاز ۲:** فاین‌تیون مرحله دوم (فراخوانی ابزار `<tool_call>`، ارجاع RAG، تطبیق و ماشین‌حساب)
+- [ ] **فاز ۲ (زیرساخت، داده و ارزیاب تکمیل ✅ — آماده اجرای GPU پس از v1):** فاین‌تیون مرحله دوم (فراخوانی ابزار `<tool_call>`، ارجاع RAG، تطبیق و ماشین‌حساب)
+  - [x] گام ۲.۱–۲.۴: اسکیما و پارسر ۴ ابزار رسمی Qwen2.5، ماسک ضدتوهم `<tool_response>`، بسته طلایی ۳۶تایی، پایپ‌لاین ضدنشت با Replay ۳۰٪ فاز ۱ و بنچمارک ۲۴تایی
+  - [ ] گام ۲.۵: اجرای آموزش مرحله دوم روی پایه `AAIP-v1` و ثبت نتایج مقایسه‌ای `v1` در برابر `v2`
 - [ ] **فاز ۳:** موتور RAG عمیق فارسی (`BGE-M3` ترکیبی + Reranker + بازیابی چندمرحله‌ای)
 - [ ] **فاز ۴:** لایه جستجوی چندموتوره در وب (Meta-Search)
 - [ ] **فاز ۵:** موتور تطبیق اطلاعات (RAG + وب + دانش مدل) و ماشین‌حساب دقیق (Python/SymPy)
@@ -100,7 +114,7 @@ AAIP/
 ## اجرای تست‌ها و گفتگوی پیوسته فارسی
 
 ```bash
-# اجرای کل مجموعه تست‌های واحد و مثال‌های نقض (۳۵ تست)
+# اجرای کل مجموعه تست‌های واحد و مثال‌های نقض (۴۱ تست)
 PYTHONPATH=src pytest -v
 
 # اجرای آزمایشی موتور گفتگوی پیوسته فارسی بدون نیاز به GPU

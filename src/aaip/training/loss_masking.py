@@ -21,6 +21,7 @@ Solution:
 from __future__ import annotations
 
 from dataclasses import dataclass
+import json
 from typing import Any, Final
 
 IGNORE_INDEX: Final[int] = -100
@@ -29,14 +30,35 @@ IM_END: Final[str] = "<|im_end|>"
 DEFAULT_QWEN_SYSTEM: Final[str] = "You are Qwen, created by Alibaba Cloud. You are a helpful assistant."
 
 
-def render_qwen_chatml_with_spans(
-    messages: list[dict[str, str]],
-) -> tuple[str, list[tuple[int, int]]]:
-    """Render official Qwen2.5 ChatML text and return exact assistant character spans.
+def _format_qwen_tool_call_item(tool_call: dict[str, Any]) -> str:
+    """Format one tool_call dict byte-for-byte identically to Qwen2.5's Jinja template."""
+    fn = tool_call.get("function", tool_call)
+    name = str(fn["name"])
+    arguments = fn["arguments"]
+    if isinstance(arguments, str):
+        # Match Qwen2.5 `tojson`: parse stringified JSON dict if valid, else dump string
+        try:
+            arguments = json.loads(arguments)
+        except json.JSONDecodeError:
+            pass
+    args_json = json.dumps(arguments, ensure_ascii=False)
+    return f'<tool_call>\n{{"name": "{name}", "arguments": {args_json}}}\n</tool_call>'
 
-    Each returned span `(start, end)` covers `{assistant_content}<|im_end|>` so
-    the model learns both the assistant response (including `<think>...</think>`)
-    and when to emit `<|im_end|>` to stop generation.
+
+def render_qwen_chatml_with_spans(
+    messages: list[dict[str, Any]],
+    *,
+    tools: list[dict[str, Any]] | None = None,
+) -> tuple[str, list[tuple[int, int]]]:
+    """Render official Qwen2.5 ChatML (Phase 1 & Phase 2 tools) with exact assistant spans.
+
+    Matches `Qwen/Qwen2.5-0.5B-Instruct` `tokenizer_config.json` `chat_template` byte-for-byte:
+    - Injects `<tools>...</tools>` inside the initial `system` block when `tools` is provided.
+    - Supervises every `assistant` turn (prose, `<think>...</think>`, `<tool_call>...</tool_call>`,
+      and closing `<|im_end|>`).
+    - Groups consecutive `role == "tool"` messages into `<|im_start|>user\\n<tool_response>...`
+      and masks 100% of `system`, `user`, and `tool` (`<tool_response>`) tokens to `-100` so
+      the model NEVER learns to hallucinate tool responses.
     """
     if not messages:
         raise ValueError("messages must be a non-empty list.")
@@ -45,31 +67,57 @@ def render_qwen_chatml_with_spans(
     assistant_spans: list[tuple[int, int]] = []
     cursor = 0
 
-    # Match Qwen2.5's official chat_template behavior when no initial system message exists.
+    # 1. System turn (with optional native Qwen2.5 `# Tools` block)
     start_idx = 0
     if messages[0].get("role") == "system":
-        sys_chunk = f"{IM_START}system\n{messages[0]['content']}{IM_END}\n"
-        chunks.append(sys_chunk)
-        cursor += len(sys_chunk)
+        sys_body = str(messages[0].get("content", ""))
         start_idx = 1
     else:
-        sys_chunk = f"{IM_START}system\n{DEFAULT_QWEN_SYSTEM}{IM_END}\n"
-        chunks.append(sys_chunk)
-        cursor += len(sys_chunk)
+        sys_body = DEFAULT_QWEN_SYSTEM
 
-    for msg in messages[start_idx:]:
+    if tools:
+        tools_lines = "".join(f"\n{json.dumps(t, ensure_ascii=False)}" for t in tools)
+        sys_chunk = (
+            f"{IM_START}system\n{sys_body}"
+            "\n\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\n"
+            "You are provided with function signatures within <tools></tools> XML tags:\n<tools>"
+            f"{tools_lines}\n</tools>\n\n"
+            "For each function call, return a json object with function name and arguments within "
+            "<tool_call></tool_call> XML tags:\n<tool_call>\n"
+            '{"name": <function-name>, "arguments": <args-json-object>}\n'
+            f"</tool_call>{IM_END}\n"
+        )
+    else:
+        sys_chunk = f"{IM_START}system\n{sys_body}{IM_END}\n"
+
+    chunks.append(sys_chunk)
+    cursor += len(sys_chunk)
+
+    # 2. Remaining conversation turns (`user`, `assistant`, `tool`, mid-conversation `system`)
+    remaining = messages[start_idx:]
+    total_rem = len(remaining)
+    for rel_idx, msg in enumerate(remaining):
         role = msg.get("role")
-        content = msg.get("content", "")
-        if role not in {"user", "assistant", "system"}:
-            raise ValueError(f"Unsupported role in Phase 1 ChatML rendering: {role!r}")
+        content = msg.get("content") or ""
+        tool_calls = msg.get("tool_calls") or []
+
+        if role not in {"user", "assistant", "system", "tool"}:
+            raise ValueError(f"Unsupported role in Qwen2.5 ChatML rendering: {role!r}")
 
         if role == "assistant":
             prefix = f"{IM_START}assistant\n"
             chunks.append(prefix)
             cursor += len(prefix)
 
+            parts: list[str] = []
+            if content:
+                parts.append(str(content))
+            if tool_calls:
+                for tc in tool_calls:
+                    parts.append(_format_qwen_tool_call_item(tc))
+
             span_start = cursor
-            body_and_eos = f"{content}{IM_END}"
+            body_and_eos = f"{chr(10).join(parts)}{IM_END}"
             chunks.append(body_and_eos)
             cursor += len(body_and_eos)
             span_end = cursor
@@ -77,6 +125,21 @@ def render_qwen_chatml_with_spans(
             assistant_spans.append((span_start, span_end))
             chunks.append("\n")
             cursor += 1
+
+        elif role == "tool":
+            prev_is_tool = rel_idx > 0 and remaining[rel_idx - 1].get("role") == "tool"
+            next_is_tool = (rel_idx + 1) < total_rem and remaining[rel_idx + 1].get("role") == "tool"
+
+            piece = ""
+            if not prev_is_tool:
+                piece += f"{IM_START}user"
+            piece += f"\n<tool_response>\n{content}\n</tool_response>"
+            if not next_is_tool:
+                piece += f"{IM_END}\n"
+
+            chunks.append(piece)
+            cursor += len(piece)
+
         else:
             turn = f"{IM_START}{role}\n{content}{IM_END}\n"
             chunks.append(turn)
@@ -121,25 +184,29 @@ def _tokenize_with_prefix_fallback(
 
 
 def build_masked_example(
-    messages: list[dict[str, str]],
+    messages: list[dict[str, Any]],
     tokenizer: Any,
     *,
+    tools: list[dict[str, Any]] | None = None,
     max_length: int = 2048,
     verify_against_template: bool = False,
 ) -> dict[str, Any] | None:
-    """Tokenize one conversation and mask all non-assistant tokens to `-100`.
+    """Tokenize one conversation and mask all non-assistant tokens (`system`/`user`/`tool`) to `-100`.
 
     Returns None if the tokenized conversation exceeds `max_length` (never truncates
-    the assistant's closing `</think>` or answer) or if zero tokens would be supervised.
+    the assistant's closing `</think>`, `<tool_call>`, or answer) or if zero tokens
+    would be supervised.
     """
-    full_text, assistant_spans = render_qwen_chatml_with_spans(messages)
+    full_text, assistant_spans = render_qwen_chatml_with_spans(messages, tools=tools)
 
     if verify_against_template and hasattr(tokenizer, "apply_chat_template"):
-        official_text = tokenizer.apply_chat_template(
-            messages,
-            tokenize=False,
-            add_generation_prompt=False,
-        )
+        tpl_kwargs: dict[str, Any] = {
+            "tokenize": False,
+            "add_generation_prompt": False,
+        }
+        if tools:
+            tpl_kwargs["tools"] = tools
+        official_text = tokenizer.apply_chat_template(messages, **tpl_kwargs)
         if official_text != full_text:
             raise ValueError(
                 "Rendered Qwen2.5 ChatML does not match tokenizer.apply_chat_template()! "
