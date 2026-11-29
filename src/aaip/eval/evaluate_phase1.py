@@ -100,9 +100,22 @@ def score_response(item: dict[str, Any], response_text: str) -> dict[str, Any]:
     fa_ratio = compute_persian_letter_ratio(final_answer)
     persian_ok = fa_ratio >= 0.70
 
+    # Verify Persian deep-thinking purity (prevents English-thinking leakage on Persian prompts)
+    think_fa_ratio = compute_persian_letter_ratio(think_body) if think_body else 0.0
+    thinking_persian_ok = (think_fa_ratio >= 0.65) if (expect_thinking and has_think) else True
+
     # Composite structural pass for automated regression gating
     structural_pass = all(
-        [non_empty, tag_valid, mode_appropriate, no_cjk, no_rep, no_artifact, persian_ok]
+        [
+            non_empty,
+            tag_valid,
+            mode_appropriate,
+            no_cjk,
+            no_rep,
+            no_artifact,
+            persian_ok,
+            thinking_persian_ok,
+        ]
     )
 
     return {
@@ -118,6 +131,8 @@ def score_response(item: dict[str, Any], response_text: str) -> dict[str, Any]:
         "no_translation_artifact": no_artifact,
         "persian_letter_ratio": fa_ratio,
         "persian_ok": persian_ok,
+        "thinking_persian_ratio": think_fa_ratio,
+        "thinking_persian_ok": thinking_persian_ok,
         "non_empty": non_empty,
         "structural_pass": structural_pass,
         "think_chars": len(think_body) if think_body else 0,
@@ -148,6 +163,7 @@ def summarize_scores(scored_items: list[dict[str, Any]]) -> dict[str, Any]:
         "tag_valid_rate": _rate("tag_valid", scored_items),
         "mode_appropriate_rate": _rate("mode_appropriate", scored_items),
         "thinking_compliance_rate": _rate("mode_appropriate", think_items),
+        "thinking_persian_purity_rate": _rate("thinking_persian_ok", think_items),
         "direct_conciseness_rate": _rate("mode_appropriate", direct_items),
         "no_cjk_rate": _rate("no_unexpected_cjk", scored_items),
         "no_repetition_rate": _rate("no_repetition_loop", scored_items),
@@ -179,6 +195,7 @@ def render_markdown_report(
         ("سلامت تگ `<think>...</think>`", "tag_valid_rate", True),
         ("تطابق حالت تفکر/مستقیم", "mode_appropriate_rate", True),
         ("تفکر عمیق در سوالات تحلیلی", "thinking_compliance_rate", True),
+        ("خلوص فارسی درون بلوک `<think>`", "thinking_persian_purity_rate", True),
         ("پاسخ مستقیم در سوالات ساده", "direct_conciseness_rate", True),
         ("عدم نشت کاراکتر چینی (CJK)", "no_cjk_rate", True),
         ("عدم حلقه تکرار", "no_repetition_rate", True),
@@ -212,9 +229,12 @@ def evaluate_model_live(
     *,
     adapter_path: str | None = None,
     max_new_tokens: int = 512,
-    temperature: float = 0.3,
-    top_p: float = 0.9,
-    repetition_penalty: float = 1.1,
+    thinking_temperature: float = 0.6,
+    thinking_top_p: float = 0.95,
+    direct_temperature: float = 0.5,
+    direct_top_p: float = 0.85,
+    top_k: int = 20,
+    repetition_penalty: float = 1.08,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """Run live inference on a Hugging Face model (or base + LoRA adapter) and score."""
     import torch
@@ -258,14 +278,20 @@ def evaluate_model_live(
         enc = tokenizer(prompt, return_tensors="pt").to(plan.device)
         prompt_len = enc["input_ids"].shape[1]
 
+        expect_think = bool(item.get("expect_thinking", False))
+        temp = thinking_temperature if expect_think else direct_temperature
+        top_p = thinking_top_p if expect_think else direct_top_p
+
         gen_kwargs: dict[str, Any] = {
             "max_new_tokens": max_new_tokens,
             "repetition_penalty": repetition_penalty,
             "pad_token_id": tokenizer.pad_token_id,
             "eos_token_id": tokenizer.eos_token_id,
         }
-        if temperature > 0:
-            gen_kwargs.update({"do_sample": True, "temperature": temperature, "top_p": top_p})
+        if temp > 0:
+            gen_kwargs.update(
+                {"do_sample": True, "temperature": temp, "top_p": top_p, "top_k": top_k}
+            )
         else:
             gen_kwargs["do_sample"] = False
 

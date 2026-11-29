@@ -29,6 +29,13 @@ from aaip.data.dataset_builder import (
     save_jsonl,
     split_train_val,
 )
+from aaip.data.thinking_booster import (
+    ThinkingBoostConfig,
+    boost_and_balance_phase1_records,
+    is_authentic_persian_thinking,
+    load_seed_records,
+    strip_historical_think_blocks,
+)
 
 
 def build_smoke_test_records() -> list[dict[str, Any]]:
@@ -198,6 +205,23 @@ def config_from_yaml(yaml_cfg: dict[str, Any]) -> DatasetBuilderConfig:
     )
 
 
+def boost_config_from_yaml(yaml_cfg: dict[str, Any]) -> tuple[bool, str | None, ThinkingBoostConfig]:
+    tb = yaml_cfg.get("data", {}).get("thinking_boost", {})
+    enabled = bool(tb.get("enabled", True))
+    seed_file = tb.get("seed_file")
+    cfg = ThinkingBoostConfig(
+        min_persian_ratio_in_think=float(tb.get("min_persian_ratio_in_think", 0.65)),
+        target_fa_think_ratio=float(tb.get("target_fa_think_ratio", 0.28)),
+        max_fa_think_oversample=int(tb.get("max_fa_think_oversample", 3)),
+        max_en_replay_ratio=float(tb.get("max_en_replay_ratio", 0.20)),
+        max_en_think_share_of_replay=float(tb.get("max_en_think_share_of_replay", 0.30)),
+        strip_historical_turn_thinking=bool(tb.get("strip_historical_turn_thinking", True)),
+        seed_repeat=int(tb.get("seed_repeat", 2)),
+        seed=int(yaml_cfg.get("project", {}).get("seed", 42)),
+    )
+    return enabled, seed_file, cfg
+
+
 def build_phase1_dataset(
     config_path: str | Path,
     output_dir: str | Path,
@@ -205,10 +229,22 @@ def build_phase1_dataset(
     smoke_test: bool = False,
     max_samples_per_source: int | None = None,
     use_hf_tokenizer: bool = False,
+    enable_thinking_boost: bool | None = None,
 ) -> dict[str, Any]:
-    """Execute full Phase 1 data preparation and save train/val JSONL + audit report."""
-    yaml_cfg = yaml.safe_load(Path(config_path).read_text(encoding="utf-8"))
+    """Execute full Phase 1 data preparation with leak-free train-only thinking boost.
+
+    Strict anti-leakage order:
+    1. Clean & deduplicate raw dataset pool.
+    2. Strip historical turn `<think>` and reject English-thinking masquerading as Persian.
+    3. Split unique records into `train` and `val` FIRST (zero overlap guaranteed!).
+    4. Apply thinking-ratio balancing & curated Persian gold seeds ONLY to `train`.
+    """
+    cfg_path = Path(config_path).resolve()
+    repo_root = cfg_path.parent.parent
+    yaml_cfg = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
     builder_cfg = config_from_yaml(yaml_cfg)
+    yaml_boost_enabled, seed_file_rel, boost_cfg = boost_config_from_yaml(yaml_cfg)
+    do_boost = yaml_boost_enabled if enable_thinking_boost is None else enable_thinking_boost
     seed = int(yaml_cfg.get("project", {}).get("seed", 42))
 
     raw_records: list[dict[str, Any]] = []
@@ -255,13 +291,55 @@ def build_phase1_dataset(
         builder_cfg,
         token_counter=token_counter,
     )
+
+    # Pre-split purity pass (NO oversampling yet!):
+    # strip historical `<think>` and reject fake-Persian (English) `<think>` traces.
+    purified_pool: list[dict[str, Any]] = []
+    pre_split_dropped_en_think = 0
+    for rec in cleaned:
+        msgs = rec["messages"]
+        if boost_cfg.strip_historical_turn_thinking:
+            msgs, _ = strip_historical_think_blocks(msgs)
+            rec["messages"] = msgs
+        if rec.get("language") == "fa" and rec.get("has_thinking"):
+            ok_fa, _ = is_authentic_persian_thinking(
+                msgs[-1]["content"],
+                min_persian_ratio=boost_cfg.min_persian_ratio_in_think,
+            )
+            if not ok_fa:
+                pre_split_dropped_en_think += 1
+                continue
+        purified_pool.append(rec)
+
+    # Split unique deduplicated pool FIRST so val.jsonl is 100% pure and leak-free!
     train_rows, val_rows = split_train_val(
-        cleaned,
+        purified_pool,
         val_ratio=builder_cfg.val_ratio,
         min_val_samples=builder_cfg.min_val_samples,
         max_val_samples=builder_cfg.max_val_samples,
         seed=builder_cfg.seed,
     )
+
+    boost_stats: dict[str, Any] = {"enabled": False}
+    if do_boost and not smoke_test:
+        cleaned_seeds: list[dict[str, Any]] = []
+        if seed_file_rel:
+            seed_path = Path(seed_file_rel)
+            if not seed_path.is_absolute():
+                seed_path = repo_root / seed_path
+            if seed_path.exists():
+                raw_seeds = load_seed_records(seed_path)
+                cleaned_seeds, _ = process_records(
+                    raw_seeds,
+                    builder_cfg,
+                    token_counter=token_counter,
+                )
+        train_rows, boost_stats = boost_and_balance_phase1_records(
+            train_rows,
+            boost_cfg,
+            seed_records=cleaned_seeds,
+        )
+        boost_stats["enabled"] = True
 
     out = Path(output_dir)
     out.mkdir(parents=True, exist_ok=True)
@@ -278,7 +356,9 @@ def build_phase1_dataset(
         "val_path": str(val_path),
         "num_train": n_train,
         "num_val": n_val,
+        "pre_split_dropped_english_in_fa_think": pre_split_dropped_en_think,
         "audit_report": report.to_dict(),
+        "thinking_boost_stats": boost_stats,
     }
     report_path.write_text(json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     return summary
@@ -314,6 +394,11 @@ def main() -> None:
         action="store_true",
         help="Count exact Qwen2.5 token lengths using AutoTokenizer during filtering.",
     )
+    parser.add_argument(
+        "--no-thinking-boost",
+        action="store_true",
+        help="Disable Persian thinking-ratio balancing and gold seed injection.",
+    )
     args = parser.parse_args()
 
     summary = build_phase1_dataset(
@@ -322,6 +407,7 @@ def main() -> None:
         smoke_test=args.smoke_test,
         max_samples_per_source=args.max_samples_per_source,
         use_hf_tokenizer=args.use_hf_tokenizer,
+        enable_thinking_boost=(False if args.no_thinking_boost else None),
     )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 

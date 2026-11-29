@@ -122,11 +122,24 @@ def test_validate_think_tags_rejects_unclosed_and_empty() -> None:
 
     # Counterexample: Mentioning `</think>` in inline code INSIDE a real <think> block
     # must NOT prematurely close the block or leave final answer empty.
+    # Counterexample: Mentioning `</think>` in inline code INSIDE a real <think> block
+    # must NOT prematurely close the block or leave final answer empty.
     nested_code_mention = "<think>\nدر اینجا باید حواسمان به تگ `</think>` در کد باشد.\n</think>\n\nپاسخ نهایی معتبر است."
     ok5, has5, reason5 = validate_think_tags(nested_code_mention)
     assert ok5 is True
     assert has5 is True
     assert reason5 == "valid_think_block"
+
+    # Counterexample: Inline mention of ```python inside <think> followed by a real
+    # fenced code block in the answer MUST NOT swallow `</think>`!
+    prose_backticks_then_fence = (
+        "<think>\nکد را داخل بلوک ```python می‌نویسم.\n</think>\n\n"
+        "نتیجه:\n\n```python\nprint('ok')\n```"
+    )
+    ok6, has6, reason6 = validate_think_tags(prose_backticks_then_fence)
+    assert ok6 is True
+    assert has6 is True
+    assert reason6 == "valid_think_block"
 
 
 def test_system_prompt_policy_preserves_specific_persona_and_replaces_generic() -> None:

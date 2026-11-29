@@ -15,9 +15,12 @@ from __future__ import annotations
 import re
 from typing import Final
 
-# Split fenced code blocks (```...```) or inline code (`...`) while keeping delimiters.
+# Split line-anchored Markdown fenced code blocks (```...```) or inline code (`...`)
+# while keeping delimiters as captured odd-index segments.
+# Line-anchoring fenced blocks prevents stray prose mentions like "داخل بلوک ```python"
+# from swallowing subsequent text or `</think>` tags across paragraphs.
 _CODE_SEGMENT_RE: Final[re.Pattern[str]] = re.compile(
-    r"(```[\s\S]*?```|`[^`\n]+`)",
+    r"((?:^[ \t]*```[^\n]*\n[\s\S]*?^[ \t]*```[ \t]*$)|`[^`\n]+`)",
     re.MULTILINE,
 )
 

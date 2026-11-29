@@ -82,4 +82,25 @@
   3. **باگ ۳:** تشخیص محیط Colab با `Path('/content').exists()` می‌توانست در کانتینرهای غیرکولب خطای کاذب بدهد ← با `importlib.util.find_spec('google.colab')` اصلاح شد.
   4. **باگ ۴:** ذخیره رشته `"bfloat16"` به‌جای شیء `torch.bfloat16` در `model_cast.config.torch_dtype` ← به `target_dtype` اصلاح شد.
   - همچنین مثال‌های نقض Prompt Injection (`<|im_start|>assistant` داخل پیام کاربر)، مرتب‌سازی عددی Checkpointها (`checkpoint-1000` > `checkpoint-200`)، تفکیک `pad_token`/`eos_token`، سازگاری `transformers 4.x/5.x` و اسکن امنیتی نشت توکن بررسی و با **۲۶ تست خودکار `pytest`** تأیید شدند.
-- **وضعیت دوره ۳:** ✅ تأیید، پوش به `origin/main` و آماده‌ی اجرای گام ۱.۳ (آموزش آنلاین روی Colab/Kaggle) یا شروع طراحی/پیاده‌سازی فاز ۲ و ۳ به موازات آن.
+- **وضعیت دوره ۳:** ✅ تأیید و پوش به `origin/main` (کامیت `ac6e16b`).
+
+---
+
+## دوره ۴ — گام ۱.۳: بوستر ضدنشت تفکر عمیق فارسی، بسته طلایی ۲۴تایی و موتور گفتگوی پیوسته چندنوبتی
+- **تاریخ:** ۲۰۲۶-۱۱-۲۹
+- **سرچ وب و ممیزی فنی انجام‌شده:**
+  - بررسی دیتاست‌های استدلال فارسی (`Farsi-Reasoning-SFT` و مقالات تداخل زبانی در زنجیره تفکر `arXiv:2505.05408` و `arXiv:2508.14828`): کشف تله تفکر انگلیسی در سوالات فارسی و ضرورت گیت خلوص فارسی داخل `<think>` و بالانس نسبت تفکر فارسی در برابر Replay انگلیسی.
+  - بررسی مستندات رسمی Qwen برای مکالمات چندنوبتی (Alibaba Cloud Model Studio 2026 و OpenWebUI #32466): الزام حذف `<think>` نوبت‌های قبلی در تاریخچه پرامپت (تا ۷۰٪ صرفه‌جویی توکن) و استفاده از Sampling غیرحریصانه در حالت تفکر (`temp=0.6, top_p=0.95, top_k=20`).
+- **تغییرات و فایل‌های ساخته‌شده / ارتقایافته:**
+  - `data/seeds/persian_deep_thinking_seeds.jsonl` (۲۴ نمونه طلایی تفکر عمیق، مثال نقض، مکالمه چندنوبتی و پاسخ مستقیم فارسی)
+  - `src/aaip/data/thinking_booster.py` (گیت خلوص فارسی داخل `<think>`، حذف `<think>` نوبت‌های تاریخی، بالانس کنترل‌شده تفکر فارسی و سقف تفکر انگلیسی)
+  - `src/aaip/inference/session_store.py`، `chat_engine.py`، `chat_cli.py` (موتور گفتگوی پیوسته چندنوبتی با ذخیره اتمی JSON، خلاصه‌سازی چرخشی، دستورات `/think` و `/no_think` و بازیابی `<think>` ناتمام)
+  - ارتقای `configs/phase1_persian_thinking.yaml`، `prepare_phase1_data.py` (ترتیب سخت‌گیرانه ضدنشت: split قبل از boost)، `evaluate_phase1.py` (معیار `thinking_persian_purity_rate` + پروفایل دوگانه Sampling) و سلول ۸ نوت‌بوک Colab/Kaggle.
+  - `docs/05-phase1-deep-thinking-and-chat-engine.md` + به‌روزرسانی `docs/02-master-roadmap.md`، `README.md` و `docs/CHANGELOG.md`.
+  - `tests/test_phase1_booster_and_chat_engine.py` (مجموع کل تست‌ها: ۳۵ تست).
+- **دابل‌چک با مثال نقض (۴ باگ واقعی کشف و اصلاح شد):**
+  1. **باگ ۱ (حیاتی در `persian_cleaner.py`):** ذکر ```` ```python ```` در متن عادی داخل `<think>` پیش از یک بلوک کد واقعی در پاسخ نهایی باعث بلعیده‌شدن `</think>` توسط `_CODE_SEGMENT_RE` می‌شد ← با لنگراندازی خطی بلوک‌های fenced code اصلاح و تست رگرسیون اضافه شد.
+  2. **باگ ۲ (`chat_engine.py`):** سقف ثابت ۹۰۰ کاراکتر برای خلاصه حافظه در پنجره فشرده (`max_context_tokens=320`) باعث عبور از سقف توکن می‌شد ← با سقف پویا (~۲۵٪ پنجره) + نگهبان نهایی برش خلاصه اصلاح شد.
+  3. **باگ ۳ (`chat_engine.py`):** `parse_mode_directive` با `" ".join(cleaned.split())` خطوط جدید و تورفتگی کد پایتون کاربر را خراب می‌کرد ← به پاک‌سازی حفظ‌کننده `\n` و تورفتگی اصلاح شد.
+  4. **باگ ۴ (`thinking_booster.py`):** بذرهای طلایی با `seed_repeat=2` داخل سطل `fa_think` دوباره ۳× Oversample می‌شدند (`6×`) ← با تفکیک سطل `seed_fa_think` دقیقاً در سقف `seed_repeat` قفل شدند.
+- **وضعیت دوره ۴:** ✅ تمام ۳۵ تست `pytest`، تست CLI، Smoke Test و اسکن امنیتی پاس شد؛ آماده پوش به `origin/main`.

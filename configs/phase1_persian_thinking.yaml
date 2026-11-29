@@ -74,6 +74,17 @@ data:
     max_val_samples: 500
     seed: 42
 
+  thinking_boost:
+    enabled: true
+    seed_file: "data/seeds/persian_deep_thinking_seeds.jsonl"
+    seed_repeat: 2
+    min_persian_ratio_in_think: 0.65
+    target_fa_think_ratio: 0.28
+    max_fa_think_oversample: 3
+    max_en_replay_ratio: 0.20
+    max_en_think_share_of_replay: 0.30
+    strip_historical_turn_thinking: true
+
   thinking_protocol:
     think_open_tag: "<think>"
     think_close_tag: "</think>"
@@ -130,6 +141,9 @@ training:
 evaluation:
   benchmark_path: "eval/phase1_persian_thinking_benchmark.jsonl"
   max_new_tokens: 768
-  temperature: 0.3
-  top_p: 0.9
-  repetition_penalty: 1.1
+  # Separate Qwen-compliant sampling profiles (never greedy in thinking mode!)
+  thinking_temperature: 0.6
+  thinking_top_p: 0.95
+  direct_temperature: 0.5
+  direct_top_p: 0.85
+  repetition_penalty: 1.08

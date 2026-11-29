@@ -21,6 +21,7 @@
 | [`docs/02-master-roadmap.md`](docs/02-master-roadmap.md) | نقشه راه کامل و گام‌به‌گام پروژه (از فاز ۰ تا فاز ۷) با خروجی‌ها، معیار پذیرش و ریسک‌ها |
 | [`docs/03-phase1-persian-thinking-spec.md`](docs/03-phase1-persian-thinking-spec.md) | مشخصات فنی دقیق فاز ۱: ترکیب دیتاست‌های فارسی و تفکر، قوانین پاک‌سازی، پروتکل `<think>`، تنظیمات LoRA و بنچمارک ارزیابی |
 | [`docs/04-phase1-training-and-colab-guide.md`](docs/04-phase1-training-and-colab-guide.md) | راهنمای فنی گام ۱.۲: آموزش LoRA ایمن (T4/Ampere/CPU)، ماسک Assistant-Only، ادغام `bf16/fp16` و اجرا روی Colab/Kaggle |
+| [`docs/05-phase1-deep-thinking-and-chat-engine.md`](docs/05-phase1-deep-thinking-and-chat-engine.md) | راهنمای فنی گام ۱.۳: بوستر ضدنشت تفکر عمیق فارسی، بسته طلایی ۲۴تایی، موتور گفتگوی پیوسته چندنوبتی و دابل‌چک دوره ۴ |
 | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | گزارش دقیق تمام دوره‌های فعالیت (سرچ ← تحلیل ← ساخت ← دابل‌چک با مثال نقض) |
 
 ---
@@ -35,13 +36,17 @@ AAIP/
 ├── .gitignore
 ├── .env.example
 ├── configs/
-│   └── phase1_persian_thinking.yaml       # تنظیمات فاز ۱ (دیتاست، پاک‌سازی، LoRA، سخت‌افزار)
+│   └── phase1_persian_thinking.yaml       # تنظیمات فاز ۱ (دیتاست، پاک‌سازی، بوست تفکر، LoRA)
+├── data/
+│   └── seeds/
+│       └── persian_deep_thinking_seeds.jsonl  # بسته طلایی ۲۴تایی تفکر عمیق، مثال نقض و مکالمه فارسی
 ├── docs/
 │   ├── 00-requirements-and-rules.md
 │   ├── 01-initial-research-and-training-strategy.md
 │   ├── 02-master-roadmap.md
 │   ├── 03-phase1-persian-thinking-spec.md
 │   ├── 04-phase1-training-and-colab-guide.md
+│   ├── 05-phase1-deep-thinking-and-chat-engine.md
 │   └── CHANGELOG.md
 ├── eval/
 │   └── phase1_persian_thinking_benchmark.jsonl  # بنچمارک ۳۰تایی فارسی، تفکر عمیق و مثال نقض
@@ -51,20 +56,26 @@ AAIP/
 │   └── aaip/
 │       ├── __init__.py
 │       ├── data/
-│       │   ├── persian_cleaner.py         # پاک‌سازی فارسی با محافظت کامل از بلوک‌های کد
+│       │   ├── persian_cleaner.py         # پاک‌سازی فارسی با محافظت خطی از بلوک‌های کد
 │       │   ├── thinking_formatter.py      # پروتکل <think> بدون دوبل‌تگ و مدیریت System Prompt
+│       │   ├── thinking_booster.py        # گیت خلوص فارسی در <think>، حذف تاریخچه و بالانس ضدنشت
 │       │   └── dataset_builder.py         # لودر ایمن دیتاست‌های HF و فیلتر طول توکن و کیفیت
 │       ├── training/
 │       │   ├── precision.py               # تشخیص ایمن T4/P100 در برابر Ampere+ (bf16/fp16)
 │       │   ├── loss_masking.py            # ماسک دقیق Assistant-Only ChatML چندنوبتی
-│       │   ├── prepare_phase1_data.py     # CLI ساخت دیتاست پاک‌سازی‌شده (+ حالت Smoke Test)
+│       │   ├── prepare_phase1_data.py     # CLI ساخت دیتاست پاک‌سازی‌شده + بوست تفکر (فقط روی train)
 │       │   ├── train_sft.py               # CLI آموزش LoRA با Auto-Resume
 │       │   └── merge_export.py            # ادغام fp32 و خروجی bf16/fp16 با تست NaN و Logits
+│       ├── inference/
+│       │   ├── session_store.py           # ذخیره اتمی جلسات گفتگو (جداسازی UI thinking از prompt)
+│       │   ├── chat_engine.py             # موتور گفتگوی پیوسته چندنوبتی + خلاصه‌سازی چرخشی + /think
+│       │   └── chat_cli.py                # رابط تعاملی ترمینال برای گفتگوی ادامه‌دار فارسی
 │       └── eval/
-│           └── evaluate_phase1.py         # ارزیابی مقایسه‌ای Base در برابر AAIP-v1
+│           └── evaluate_phase1.py         # ارزیابی مقایسه‌ای Base در برابر AAIP-v1 (+ خلوص <think>)
 └── tests/
     ├── test_phase1_data_pipeline.py       # تست‌های واحد و مثال‌های نقض گام ۱.۱
-    └── test_phase1_training_and_eval.py   # تست‌های واحد و مثال‌های نقض گام ۱.۲
+    ├── test_phase1_training_and_eval.py   # تست‌های واحد و مثال‌های نقض گام ۱.۲
+    └── test_phase1_booster_and_chat_engine.py # تست‌های واحد و مثال‌های نقض گام ۱.۳ (۳۵ تست کل)
 ```
 
 ---
@@ -75,7 +86,8 @@ AAIP/
 - [ ] **فاز ۱ (در حال اجرا — اولویت اول):** فاین‌تیون فارسی روان + تفکر عمیق + گفتگوی چندنوبتی
   - [x] گام ۱.۱: پایپ‌لاین پاک‌سازی فارسی، پروتکل `<think>`، پیکربندی و بنچمارک ۳۰تایی + تست‌های مثال نقض
   - [x] گام ۱.۲: اسکریپت آموزش LoRA (سازگار با T4 / Ampere / CPU Smoke-test)، ماسک Assistant-Only، ادغام وزن‌ها به `bf16/fp16`، ارزیابی خودکار و نوت‌بوک یک‌کلیکه Colab/Kaggle
-  - [ ] گام ۱.۳: اجرای آموزش آنلاین روی GPU (با نوت‌بوک Colab/Kaggle)، ثبت نتایج قبل/بعد و انتشار مدل `AAIP-Qwen2.5-0.5B-v1`
+  - [x] گام ۱.۳ (بسته تقویت تفکر فارسی + موتور گفتگوی پیوسته): بسته طلایی ۲۴تایی تفکر عمیق فارسی، بوستر ضدنشت با گیت خلوص فارسی داخل `<think>`، موتور گفتگوی چندنوبتی پیوسته (`SessionStore`, `ContextWindowManager`, `AAIPChatEngine`, `chat_cli`) و معیار `thinking_persian_purity_rate`
+  - [ ] گام ۱.۴: اجرای واقعی آموزش آنلاین روی GPU (با نوت‌بوک Colab/Kaggle)، ثبت نتایج قبل/بعد و انتشار مدل `AAIP-Qwen2.5-0.5B-v1`
 - [ ] **فاز ۲:** فاین‌تیون مرحله دوم (فراخوانی ابزار `<tool_call>`، ارجاع RAG، تطبیق و ماشین‌حساب)
 - [ ] **فاز ۳:** موتور RAG عمیق فارسی (`BGE-M3` ترکیبی + Reranker + بازیابی چندمرحله‌ای)
 - [ ] **فاز ۴:** لایه جستجوی چندموتوره در وب (Meta-Search)
@@ -85,10 +97,17 @@ AAIP/
 
 ---
 
-## اجرای تست‌های فعلی
+## اجرای تست‌ها و گفتگوی پیوسته فارسی
 
 ```bash
+# اجرای کل مجموعه تست‌های واحد و مثال‌های نقض (۳۵ تست)
 PYTHONPATH=src pytest -v
+
+# اجرای آزمایشی موتور گفتگوی پیوسته فارسی بدون نیاز به GPU
+PYTHONPATH=src python3 -m aaip.inference.chat_cli --demo
+
+# اجرا با مدل ادغام‌شده AAIP-v1 (پس از آموزش روی Colab/Kaggle)
+PYTHONPATH=src python3 -m aaip.inference.chat_cli --model outputs/aaip-phase1-merged-bf16
 ```
 
 > **نکته امنیتی:** هیچ توکن یا کلید API (مثل توکن GitHub یا Hugging Face) هرگز نباید داخل فایل‌های مخزن ذخیره یا کامیت شود. تمام کلیدها صرفاً از طریق متغیرهای محیطی (`.env` محلی یا Secrets) خوانده می‌شوند.
