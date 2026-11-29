@@ -19,7 +19,7 @@
 فاز ۲: فاین‌تیون مرحله دوم (Tool Calling + پایبندی RAG + قالب تطبیق + ارجاع به ماشین‌حساب) [کد/داده/ارزیاب تکمیل در دوره ۵]
   │
   ▼
-فاز ۳: موتور RAG عمیق فارسی (BGE-M3 Hybrid + Reranker + Chunking فارسی + Multi-hop Deep RAG)
+فاز ۳: موتور RAG عمیق فارسی (BGE-M3 Hybrid + Reranker + Chunking فارسی + Multi-hop Deep RAG) [تکمیل در دوره ۶ ✅]
   │
   ▼
 فاز ۴: لایه جستجوی چندموتوره در وب (Meta-Search across Google/Bing/DDG/Brave/Wiki/SearXNG)
@@ -128,19 +128,16 @@
 
 ---
 
-### فاز ۳ — موتور RAG عمیق فارسی (Deep Hybrid RAG)
-**هدف:** ساخت سامانه بازیابی عمیق برای اسناد فارسی و دوزبانه (PDF، Markdown، TXT، DOCX، وب‌پیج).
+### فاز ۳ — موتور RAG عمیق فارسی (Deep Hybrid RAG) ✅ *(تکمیل در دوره ۶)*
+**هدف:** ساخت سامانه بازیابی عمیق برای اسناد فارسی و دوزبانه (PDF، Markdown، TXT، DOCX، JSON/JSONL).
 
-- **گام ۳.۱:** پیش‌پردازش و Chunking جمله‌محور فارسی (با رعایت ساختار پاراگراف، تیتر، جدول و نیم‌فاصله).
-- **گام ۳.۲:** نمایه‌سازی ترکیبی (Hybrid Indexing):
-  - بردار معنایی (Dense) + اسپارس با **`BAAI/bge-m3`** (تأییدشده در بنچمارک فارسی FaMTEB).
-  - شاخص واژگانی **BM25** بهینه‌شده برای فارسی.
-  - پایگاه برداری سبک و قابل حمل (ChromaDB / Qdrant Local / FAISS + SQLite Metadata).
-- **گام ۳.۳:** لایه بازرتبه‌بندی (**Reranker**) با `BAAI/bge-reranker-v2-m3` برای افزایش دقت Context Precision.
-- **گام ۳.۴:** **جستجوی عمیق در RAG (Iterative / Multi-hop Deep RAG):**
-  - تجزیه سوال پیچیده به زیرسوال‌ها (Query Decomposition).
-  - بازیابی مرحله‌ای (Hop 1 ← تحلیل شکاف اطلاعاتی در `<think>` ← اصلاح کوئری ← Hop 2/3).
-  - برگرداندن شواهد با شناسه سند، صفحه، بخش و امتیاز اطمینان.
+- **گام ۳.۱ ✅:** بارگذاری چندفرمته با ترمیم NFKC فارسی و حذف تکراری SHA-256 (`src/aaip/rag/loaders.py`) + Chunking آگاه از ساختار فارسی با افزودن مسیر تیتر به `indexed_text`، حفظ اتمی جداول/بلوک‌های کد و تقسیم سطربه‌سطر جداول بزرگ با تکرار هدر (`src/aaip/rag/chunker.py`).
+- **گام ۳.۲ ✅:** نمایه‌سازی ترکیبی (Hybrid Indexing):
+  - شاخص واژگانی **BM25+ فارسی** (`src/aaip/rag/persian_bm25.py`) با IDF اکیداً مثبت، یکسان‌سازی `ي/ك` و ارقام، مدیریت دوگانه نیم‌فاصله ZWNJ و نجات غلط املایی با Character Trigram.
+  - امبدینگ برداری پلاگینی (`src/aaip/rag/embeddings.py`): `BgeM3Embedder` (`BAAI/bge-m3`) برای تولید + `HashedNgramEmbedder` آفلاین/بدون GPU برای CI و اجرای سریع محلی، به‌همراه ذخیره اتمی و چک `embedder_id`.
+- **گام ۳.۳ ✅:** ادغام **RRF (`k=60`)** + بازرتبه‌بندی (**Reranker**) با `BgeCrossEncoderReranker` (`BAAI/bge-reranker-v2-m3` با Sigmoid) یا `LexicalCrossReranker` + انتخاب متنوع **MMR** با مرتب‌سازی نزولی نهایی + گارد خنثی‌سازی Prompt Injection درون اسناد (`sanitize_rag_chunk_text`).
+- **گام ۳.۴ ✅:** **جستجوی عمیق در RAG (`DeepHybridRAGEngine`, `hops=1..3`):**
+  - تجزیه پرسش‌های چندبخشی، استخراج کلیدواژه‌های پل (Bridge Terms) از Hop 1، حذف تکراری سراسری `seen_chunk_ids`، توقف زودهنگام، دروازه کف اطمینان (`sufficient_evidence: false` برای امتناع صادقانه)، خط فرمان `rag_cli.py` و خروجی منطبق بر قرارداد `rag_search` فاز ۲ + مستندسازی در `docs/07-phase3-deep-hybrid-rag-spec.md` (**۴۶ تست `pytest` پاس**).
 
 ---
 
