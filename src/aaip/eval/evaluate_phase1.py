@@ -302,6 +302,14 @@ def evaluate_model_live(
         reply = tokenizer.decode(new_tokens, skip_special_tokens=True)
         scored.append(score_response(item, reply))
 
+    # Release VRAM cleanly before loading any second comparison model (prevents Colab T4 OOM)
+    import gc
+
+    del model
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
     return scored, summarize_scores(scored)
 
 

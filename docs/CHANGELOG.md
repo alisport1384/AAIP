@@ -230,4 +230,20 @@
   2. **باگ ۲ (`evaluate_e2e_phase7.py`):** خروجی معادله `2*x + 5 = 17` مجموعه جواب `"[6]"` است نه `"6"` ← اصلاح و گیت ۵ پاس شد.
   3. **باگ ۳ (`deploy/__init__.py`):** ایمپورت زودهنگام `push_hf_space` در `__init__.py` باعث هشدار `runpy` هنگام اجرای `python3 -m aaip.deploy.push_hf_space` می‌شد ← تبدیل به `__getattr__` تنبل با صفر هشدار.
   4. **آزمون‌های نقض سخت‌پسند پاس‌شده:** رد پوشه LoRA ادغام‌نشده و وزن ۰بایتی و K-quant مستقیم در GGUF، رد هدر GGUF خراب، ایزولاسیون deepcopy در `BoundedTTLCache` + ابطال آنی پس از حذف سند، و توقف قطعی بسته‌بندی HF Space در صورت وجود الگوی توکن `hf_...`.
-- **وضعیت دوره ۱۰:** ✅ ۱۱۴ از ۱۱۴ تست `pytest`، ۷ از ۷ گیت پذیرش سرتاسری (`READY FOR v1.0.0`)، اجرای زنده نسخه `v1.0.0` روی `0.0.0.0:7860`، `push_hf_space --dry-run` (۷۳ فایل پاک)، کامپایل کامل و اسکن امنیتی پاس شد؛ آماده پوش نهایی نسخه `v1.0.0` به `origin/main`.
+- **وضعیت دوره ۱۰:** ✅ ۱۱۴ از ۱۱۴ تست `pytest`، ۷ از ۷ گیت پذیرش سرتاسری (`READY FOR v1.0.0`)، اجرای زنده نسخه `v1.0.0` روی `0.0.0.0:7860`، `push_hf_space --dry-run` (۷۳ فایل پاک)، کامپایل کامل و اسکن امنیتی پاس شد؛ پوش به `origin/main` با کامیت `99ef554` و تگ `v1.0.0`.
+
+---
+
+## دوره ۱۱ — تکمیل زیرساخت اجرای GPU و انتشار گام‌های ۱.۴ (`AAIP-v1`) و ۲.۵ (`AAIP-v2` + `GGUF`)
+- **تاریخ:** ۲۰۲۶-۱۱-۲۹
+- **سرچ وب انجام‌شده:**
+  - بررسی چک‌لیست انتشار مدل ۲۰۲۶ روی Hugging Face Hub (`huggingface.co/docs/hub/en/model-release-checklist`، `FriendliAI`): الزام فیلدهای YAML شامل `library_name`، `pipeline_tag`، `base_model` و `base_model_relation` (`finetune`/`quantized`) برای نمایش ویجت و زنجیره مدل‌ها.
+  - بررسی خطاهای واقعی ۲۰۲۶ در فاین‌تیون LoRA روی Google Colab / Kaggle T4 (`implicit-none.com`، `llm-lora-finetuning`، `nextwork.ai`): کشف تداخل نسخه پیش‌نصب قدیمی `torchao` در Colab با نسخه‌های جدید `transformers/peft` (راه‌حل: `pip uninstall -y torchao`) و الزام آزادسازی VRAM (`torch.cuda.empty_cache()`) میان ارزیابی دو مدل متوالی روی T4.
+- **تحلیل محیط اجرایی و رفع ۵ شکاف عملیاتی واقعی:**
+  1. افزودن `--base-model`، `--max-seq-length` و `--epochs` به `src/aaip/training/train_sft.py` برای زنجیره‌سازی مستقیم `AAIP-v1 ← AAIP-v2` بدون ویرایش دستی YAML.
+  2. ساخت `src/aaip/training/model_card.py` و اتصال خودکار آن به `merge_export.py` برای تولید `README.md` معتبر HF Hub (با `yaml.safe_load` verification) در هر پوشه `bf16`/`fp16` و `GGUF`.
+  3. ساخت گیت خودکار انتشار قبل/بعد `src/aaip/eval/release_gate.py` برای گام ۱.۴ و گام ۲.۵ همراه با گارد سخت ضدفراموشی (`v2 >= 94% of v1` روی کیفیت فارسی و تفکر فاز ۱) و الزام صفر توهم `<tool_response>`.
+  4. آزادسازی خودکار VRAM در `evaluate_phase1.py` و `evaluate_phase2.py` جهت جلوگیری از OOM در T4 هنگام مقایسه متوالی دو مدل.
+  5. افزودن رفع تداخل `torchao` و گیت انتشار به `notebooks/phase1_train_colab_kaggle.ipynb` + ساخت نوت‌بوک جدید ۹سلولی `notebooks/phase2_train_colab_kaggle.ipynb` + راهنمای عملیاتی `docs/12-gpu-training-release-runbook-v1-v2.md`.
+- **دابل‌چک با مثال نقض:** ۷ تست جدید در `tests/test_phase8_release_gate_and_gpu_pipeline.py` (از جمله عنوان دارای کاراکترهای مخرب YAML، رد نشت انگلیسی در `<think>`، رد فراموشی فاجعه‌بار `<94%` در فاز ۲، رد یک توهم `<tool_response>`، کد خروج CLI با `--strict` و ممیزی هر دو نوت‌بوک GPU) — مجموع کل: **۱۲۱ تست**.
+- **وضعیت دوره ۱۱:** ✅ ۱۲۱ از ۱۲۱ تست `pytest`، کامپایل کامل و اسکن امنیتی پاس شد؛ آماده پوش به `origin/main` (اجرای فیزیکی آموزش GPU به دلیل نداشتن GPU و محدودیت `1.9 GiB RAM` سندباکس، آماده یک‌کلیک روی Colab/Kaggle T4 است).

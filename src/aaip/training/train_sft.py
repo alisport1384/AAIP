@@ -186,12 +186,15 @@ def run_training(
     train_file: str | Path,
     val_file: str | Path | None = None,
     *,
+    base_model_override: str | None = None,
+    max_seq_length_override: int | None = None,
+    epochs_override: float | None = None,
     output_dir: str | None = None,
     precision_mode: str | None = None,
     resume_from_checkpoint: str | None = None,
     smoke_test: bool = False,
 ) -> dict[str, Any]:
-    """Run Phase 1 LoRA SFT training and save the final adapter checkpoint."""
+    """Run Phase 1 or Phase 2 LoRA SFT training and save the final adapter checkpoint."""
     import torch
     import transformers
     from peft import LoraConfig, get_peft_model
@@ -203,10 +206,16 @@ def run_training(
 
     model_cfg = yaml_cfg["model"]
     lora_cfg = yaml_cfg["lora"]
-    train_cfg = yaml_cfg["training"]
+    train_cfg = dict(yaml_cfg["training"])
+    if epochs_override is not None:
+        train_cfg["num_train_epochs"] = float(epochs_override)
 
-    base_model_id = str(model_cfg["base_model_id"])
-    max_length = 512 if smoke_test else int(model_cfg.get("max_seq_length", 2048))
+    base_model_id = str(base_model_override or model_cfg["base_model_id"])
+    max_length = (
+        512
+        if smoke_test
+        else int(max_seq_length_override or model_cfg.get("max_seq_length", 2048))
+    )
     resolved_out = output_dir or str(train_cfg.get("output_dir", "outputs/phase1-lora"))
     resolved_precision = precision_mode or str(train_cfg.get("precision_mode", "auto"))
 
@@ -328,10 +337,18 @@ def run_training(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Train AAIP Phase 1 LoRA on Qwen2.5-0.5B-Instruct.")
+    parser = argparse.ArgumentParser(description="Train AAIP Phase 1 / Phase 2 LoRA on Qwen2.5-0.5B.")
     parser.add_argument("--config", type=str, default="configs/phase1_persian_thinking.yaml")
     parser.add_argument("--train-file", type=str, default="data/processed/phase1/train.jsonl")
     parser.add_argument("--val-file", type=str, default="data/processed/phase1/val.jsonl")
+    parser.add_argument(
+        "--base-model",
+        type=str,
+        default=None,
+        help="Optional base model override (e.g. merged AAIP-v1 directory for Phase 2 training).",
+    )
+    parser.add_argument("--max-seq-length", type=int, default=None)
+    parser.add_argument("--epochs", type=float, default=None)
     parser.add_argument("--output-dir", type=str, default=None)
     parser.add_argument(
         "--precision",
@@ -352,6 +369,9 @@ def main() -> None:
         config_path=args.config,
         train_file=args.train_file,
         val_file=args.val_file,
+        base_model_override=args.base_model,
+        max_seq_length_override=args.max_seq_length,
+        epochs_override=args.epochs,
         output_dir=args.output_dir,
         precision_mode=args.precision,
         resume_from_checkpoint=args.resume_from_checkpoint,

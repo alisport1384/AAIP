@@ -28,6 +28,7 @@
 | [`docs/09-phase5-reconciler-and-calculator-spec.md`](docs/09-phase5-reconciler-and-calculator-spec.md) | راهنمای فنی فاز ۵: موتور تطبیق اطلاعات (RAG + وب + مدل)، ماشین‌حساب امن AST/SymPy، تقویم جلالی برکوفسکی و دابل‌چک دوره ۸ |
 | [`docs/10-phase6-fullstack-web-app-spec.md`](docs/10-phase6-fullstack-web-app-spec.md) | راهنمای فنی فاز ۶: اپلیکیشن کامل ۱۰۰٪ آنلاین فارسی RTL (`FastAPI SSE`، آپلود امن RAG، کشوی تفکر، HF Spaces / Colab) و دابل‌چک دوره ۹ |
 | [`docs/11-phase7-e2e-stress-and-release-report.md`](docs/11-phase7-e2e-stress-and-release-report.md) | گزارش نهایی فاز ۷ (`v1.0.0`): نتایج ۷ گیت سرتاسری، تست استرس ۱۰ نوبتی، کش TTL، پایپ‌لاین GGUF و بسته دیپلوی ۱۰۰٪ آنلاین |
+| [`docs/12-gpu-training-release-runbook-v1-v2.md`](docs/12-gpu-training-release-runbook-v1-v2.md) | راهنمای عملیاتی گام‌های ۱.۴ و ۲.۵: اجرای Colab/Kaggle (`v1` ← `v2` ← `GGUF`)، گیت خودکار انتشار، Model Card و اتصال به وب‌اپ |
 | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | گزارش دقیق تمام دوره‌های فعالیت (سرچ ← تحلیل ← ساخت ← دابل‌چک با مثال نقض) |
 
 ---
@@ -67,12 +68,14 @@ AAIP/
 │   ├── 09-phase5-reconciler-and-calculator-spec.md
 │   ├── 10-phase6-fullstack-web-app-spec.md
 │   ├── 11-phase7-e2e-stress-and-release-report.md
+│   ├── 12-gpu-training-release-runbook-v1-v2.md
 │   └── CHANGELOG.md
 ├── eval/
 │   ├── phase1_persian_thinking_benchmark.jsonl  # بنچمارک ۳۰تایی فارسی، تفکر عمیق و مثال نقض
 │   └── phase2_tool_grounding_benchmark.jsonl    # بنچمارک ۲۴تایی ابزارها، RAG Grounding، تطبیق و امتناع
 ├── notebooks/
-│   ├── phase1_train_colab_kaggle.ipynb                   # نوت‌بوک یک‌کلیکه آموزش آنلاین روی Colab / Kaggle
+│   ├── phase1_train_colab_kaggle.ipynb                   # نوت‌بوک گام ۱.۴: آموزش آنلاین AAIP-v1 + گیت انتشار روی Colab/Kaggle
+│   ├── phase2_train_colab_kaggle.ipynb                   # نوت‌بوک گام ۲.۵: آموزش آنلاین AAIP-v2 روی پایه v1 + ضدفراموشی + GGUF
 │   ├── phase6_launch_web_app_colab.ipynb                 # نوت‌بوک یک‌کلیکه اجرای وب‌اپ فارسی AAIP روی Colab با لینک HTTPS
 │   └── phase7_full_pipeline_export_and_deploy_colab.ipynb # نوت‌بوک جامع فاز ۷: ارزیابی، تبدیل GGUF و دیپلوی HF Spaces
 ├── src/
@@ -97,8 +100,9 @@ AAIP/
 │       │   ├── loss_masking.py            # ماسک دقیق Assistant-Only ChatML + ابزارها (تطابق رسمی Qwen2.5)
 │       │   ├── prepare_phase1_data.py     # CLI ساخت دیتاست پاک‌سازی‌شده فاز ۱ + بوست تفکر
 │       │   ├── prepare_phase2_data.py     # CLI ساخت دیتاست ضدنشت فاز ۲ + Replay ۳۰٪ فاز ۱
-│       │   ├── train_sft.py               # CLI آموزش LoRA (فاز ۱ و فاز ۲) با Auto-Resume
-│       │   ├── merge_export.py            # ادغام fp32 و خروجی bf16/fp16 با تست NaN و Logits
+│       │   ├── train_sft.py               # CLI آموزش LoRA (فاز ۱ و فاز ۲ با --base-model) با Auto-Resume
+│       │   ├── merge_export.py            # ادغام fp32 و خروجی bf16/fp16 + Model Card رسمی HF Hub
+│       │   ├── model_card.py              # تولید و اعتبارسنجی YAML رسمی Model Card (v1/v2/GGUF)
 │       │   └── export_gguf.py             # تبدیل ۲مرحله‌ای GGUF (f16/bf16 ← Q8_0/Q5_K_M/Q4_K_M) + بازرس هدر
 │       ├── inference/
 │       │   ├── session_store.py           # ذخیره اتمی جلسات گفتگو (جداسازی UI thinking از prompt)
@@ -128,19 +132,21 @@ AAIP/
 │       ├── deploy/
 │       │   └── push_hf_space.py           # بسته‌بندی امن، اسکن ضدنشت و انتشار تک‌دستوری روی HF Docker Spaces
 │       └── eval/
-│           ├── evaluate_phase1.py         # ارزیابی مقایسه‌ای فاز ۱ (+ خلوص <think>)
+│           ├── evaluate_phase1.py         # ارزیابی مقایسه‌ای فاز ۱ (+ خلوص <think> و آزادسازی VRAM)
 │           ├── evaluate_phase2.py         # ارزیابی مقایسه‌ای فاز ۲ (ابزارها، ارجاع، تطبیق، امتناع)
+│           ├── release_gate.py            # گیت خودکار انتشار گام ۱.۴ و ۲.۵ (+ گارد ضدفراموشی ≥۹۴٪)
 │           └── evaluate_e2e_phase7.py     # مجموعه ارزیابی سرتاسری ۷گیته و تست استرس ۱۰ نوبتی فاز ۷
 └── tests/
-    ├── test_phase1_data_pipeline.py           # تست‌های واحد و مثال‌های نقض گام ۱.۱
-    ├── test_phase1_training_and_eval.py       # تست‌های واحد و مثال‌های نقض گام ۱.۲
-    ├── test_phase1_booster_and_chat_engine.py # تست‌های واحد و مثال‌های نقض گام ۱.۳
-    ├── test_phase2_tools_and_grounding.py     # تست‌های واحد و مثال‌های نقض فاز ۲
-    ├── test_phase3_deep_rag.py                # تست‌های واحد، مثال‌های نقض و تست واقعی فاز ۳
-    ├── test_phase4_meta_search.py             # تست‌های واحد، ۲۲ سناریوی SSRF و موازی فاز ۴
+    ├── test_phase1_data_pipeline.py             # تست‌های واحد و مثال‌های نقض گام ۱.۱
+    ├── test_phase1_training_and_eval.py         # تست‌های واحد و مثال‌های نقض گام ۱.۲
+    ├── test_phase1_booster_and_chat_engine.py   # تست‌های واحد و مثال‌های نقض گام ۱.۳
+    ├── test_phase2_tools_and_grounding.py       # تست‌های واحد و مثال‌های نقض فاز ۲
+    ├── test_phase3_deep_rag.py                  # تست‌های واحد، مثال‌های نقض و تست واقعی فاز ۳
+    ├── test_phase4_meta_search.py               # تست‌های واحد، ۲۲ سناریوی SSRF و موازی فاز ۴
     ├── test_phase5_reconciler_and_calculator.py # تست‌های RCE/DoS، تقویم جلالی، تطبیق و دیسپچر
-    ├── test_phase6_web_app.py                 # تست‌های SSE، امنیت آپلود، چت پیوسته و حلقه ابزار
-    └── test_phase7_e2e_gguf_and_deploy.py     # تست‌های کش، GGUF، دیپلوی HF Space و استرس ۷گیته (۱۱۴ تست کل)
+    ├── test_phase6_web_app.py                   # تست‌های SSE، امنیت آپلود، چت پیوسته و حلقه ابزار
+    ├── test_phase7_e2e_gguf_and_deploy.py       # تست‌های کش، GGUF، دیپلوی HF Space و استرس ۷گیته
+    └── test_phase8_release_gate_and_gpu_pipeline.py # تست‌های Model Card، گیت انتشار و نوت‌بوک‌های GPU (۱۲۱ تست کل)
 ```
 
 ---
@@ -152,10 +158,10 @@ AAIP/
   - [x] گام ۱.۱: پایپ‌لاین پاک‌سازی فارسی، پروتکل `<think>`، پیکربندی و بنچمارک ۳۰تایی + تست‌های مثال نقض
   - [x] گام ۱.۲: اسکریپت آموزش LoRA (سازگار با T4 / Ampere / CPU Smoke-test)، ماسک Assistant-Only، ادغام وزن‌ها به `bf16/fp16`، ارزیابی خودکار و نوت‌بوک یک‌کلیکه Colab/Kaggle
   - [x] گام ۱.۳ (بسته تقویت تفکر فارسی + موتور گفتگوی پیوسته): بسته طلایی ۲۴تایی تفکر عمیق فارسی، بوستر ضدنشت با گیت خلوص فارسی داخل `<think>`، موتور گفتگوی چندنوبتی پیوسته (`SessionStore`, `ContextWindowManager`, `AAIPChatEngine`, `chat_cli`) و معیار `thinking_persian_purity_rate`
-  - [ ] گام ۱.۴: اجرای واقعی آموزش آنلاین روی GPU (با نوت‌بوک Colab/Kaggle)، ثبت نتایج قبل/بعد و انتشار مدل `AAIP-Qwen2.5-0.5B-v1`
-- [ ] **فاز ۲ (زیرساخت، داده و ارزیاب تکمیل ✅ — آماده اجرای GPU پس از v1):** فاین‌تیون مرحله دوم (فراخوانی ابزار `<tool_call>`، ارجاع RAG، تطبیق و ماشین‌حساب)
+  - [ ] گام ۱.۴: اجرای واقعی آموزش آنلاین روی GPU (نوت‌بوک `notebooks/phase1_train_colab_kaggle.ipynb` + گیت انتشار `release_gate.py` + `Model Card` آماده یک‌کلیک در `docs/12-gpu-training-release-runbook-v1-v2.md`)
+- [ ] **فاز ۲ (زیرساخت، داده، ارزیاب، گیت ضدفراموشی و نوت‌بوک GPU تکمیل ✅ — آماده اجرا پس از v1):** فاین‌تیون مرحله دوم (فراخوانی ابزار `<tool_call>`، ارجاع RAG، تطبیق و ماشین‌حساب)
   - [x] گام ۲.۱–۲.۴: اسکیما و پارسر ۴ ابزار رسمی Qwen2.5، ماسک ضدتوهم `<tool_response>`، بسته طلایی ۳۶تایی، پایپ‌لاین ضدنشت با Replay ۳۰٪ فاز ۱ و بنچمارک ۲۴تایی
-  - [ ] گام ۲.۵: اجرای آموزش مرحله دوم روی پایه `AAIP-v1` و ثبت نتایج مقایسه‌ای `v1` در برابر `v2`
+  - [ ] گام ۲.۵: اجرای واقعی آموزش مرحله دوم روی پایه `AAIP-v1` (نوت‌بوک `notebooks/phase2_train_colab_kaggle.ipynb` + `--base-model` + گارد ضدفراموشی ≥۹۴٪ + `GGUF` آماده یک‌کلیک)
 - [x] **فاز ۳ (تکمیل در دوره ۶ ✅):** موتور RAG عمیق فارسی (`BM25+`، `BGE-M3`، `RRF k=60`، `Reranker`، `MMR`، بازیابی چندمرحله‌ای `hops=1..3`، گارد Prompt Injection و CLI)
 - [x] **فاز ۴ (تکمیل در دوره ۷ ✅):** لایه جستجوی چندموتوره موازی در وب (۶ موتور رسمی، RRF/اجماع، دفاع SSRF، استخراج تمیز فارسی و CLI)
 - [x] **فاز ۵ (تکمیل در دوره ۸ ✅):** موتور تطبیق اطلاعات (`RAG + وب + مدل`)، ماشین‌حساب امن AST/SymPy، تقویم دقیق جلالی و دیسپچر یکپارچه ۴ ابزار

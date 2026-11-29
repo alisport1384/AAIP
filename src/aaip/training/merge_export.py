@@ -77,10 +77,13 @@ def merge_and_export(
     adapter_dir: str | Path,
     output_root: str | Path,
     export_dtypes: list[str] | tuple[str, ...] = ("bfloat16", "float16"),
+    stage: str = "phase1",
+    model_name: str | None = None,
+    eval_report_md: str | Path | None = None,
     verify_logits: bool = True,
     push_to_hub_repo: str | None = None,
 ) -> dict[str, Any]:
-    """Merge LoRA adapter in fp32, verify weights, and export standalone bf16/fp16 checkpoints."""
+    """Merge LoRA adapter in fp32, verify weights, emit HF Model Card, and export bf16/fp16."""
     import copy
 
     import torch
@@ -89,6 +92,7 @@ def merge_and_export(
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
     from aaip.training.loss_masking import ensure_qwen_pad_token
+    from aaip.training.model_card import write_and_validate_model_card
 
     adapter_path = Path(adapter_dir)
     if not (adapter_path / "adapter_config.json").exists():
@@ -177,10 +181,30 @@ def merge_and_export(
         model_cast.save_pretrained(str(export_dir), safe_serialization=True, max_shard_size="2GB")
         tokenizer.save_pretrained(str(export_dir))
 
+        eval_md_text: str | None = None
+        if eval_report_md and Path(eval_report_md).exists():
+            eval_md_text = Path(eval_report_md).read_text(encoding="utf-8")
+        default_card_name = (
+            push_to_hub_repo
+            if push_to_hub_repo and len(dtypes) == 1
+            else (f"{push_to_hub_repo}-{tag}" if push_to_hub_repo else (model_name or f"AAIP-Qwen2.5-0.5B-{stage}-{tag}"))
+        )
+        card_base = base_model_id if not Path(base_model_id).exists() else "Qwen/Qwen2.5-0.5B-Instruct"
+        write_and_validate_model_card(
+            export_dir,
+            model_name=default_card_name,
+            stage=stage,
+            base_model=card_base,
+            precision_tag=tag,
+            relation="finetune",
+            eval_markdown=eval_md_text,
+        )
+
         size_info = validate_exported_safetensors_size(export_dir)
         exports_report[dtype_name] = {
             "path": str(export_dir),
             "dtype": dtype_name,
+            "model_card": str(export_dir / "README.md"),
             **size_info,
         }
         del model_cast
@@ -200,7 +224,7 @@ def merge_and_export(
                 folder_path=str(export_dir),
                 repo_id=repo_id,
                 repo_type="model",
-                commit_message=f"Upload AAIP Phase 1 merged {tag} model",
+                commit_message=f"Upload AAIP {stage} merged {tag} model + Model Card",
             )
             exports_report[dtype_name]["hub_repo"] = repo_id
 
@@ -217,10 +241,13 @@ def merge_and_export(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Merge AAIP Phase 1 LoRA adapter to bf16 & fp16.")
+    parser = argparse.ArgumentParser(description="Merge AAIP Phase 1 / Phase 2 LoRA adapter to bf16 & fp16.")
     parser.add_argument("--base-model", type=str, default="Qwen/Qwen2.5-0.5B-Instruct")
     parser.add_argument("--adapter-dir", type=str, default="outputs/phase1-lora/adapter_final")
     parser.add_argument("--output-root", type=str, default="outputs/phase1-merged")
+    parser.add_argument("--stage", type=str, default="phase1", choices=["phase1", "phase2"])
+    parser.add_argument("--model-name", type=str, default=None)
+    parser.add_argument("--eval-report-md", type=str, default=None)
     parser.add_argument(
         "--dtypes",
         nargs="+",
@@ -241,6 +268,9 @@ def main() -> None:
         adapter_dir=args.adapter_dir,
         output_root=args.output_root,
         export_dtypes=args.dtypes,
+        stage=args.stage,
+        model_name=args.model_name,
+        eval_report_md=args.eval_report_md,
         verify_logits=not args.skip_logit_check,
         push_to_hub_repo=args.push_to_hub,
     )

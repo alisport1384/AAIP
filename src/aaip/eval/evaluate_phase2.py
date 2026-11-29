@@ -284,6 +284,14 @@ def evaluate_phase2_model_live(
         reply = tokenizer.decode(out[0][prompt_len:], skip_special_tokens=True)
         scored.append(score_phase2_response(item, reply))
 
+    # Release VRAM cleanly before loading any second comparison model (prevents Colab T4 OOM)
+    import gc
+
+    del model
+    gc.collect()
+    if torch.cuda.is_available():
+        torch.cuda.empty_cache()
+
     return scored, summarize_phase2_scores(scored)
 
 
