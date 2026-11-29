@@ -146,4 +146,23 @@
   4. **باگ ۴ (`chunker.py`):** جداول بزرگ Markdown با نقطه درون سلول وسط سطر بریده می‌شدند و هدر جدول حذف می‌شد ← پیاده‌سازی `_split_oversized_table` (برش سطربه‌سطر با تکرار خودکار هدر) و `_split_oversized_code_fence`.
   5. **باگ ۵ (`chunker.py`):** Regex برش جمله پس از «`4.`» در لیست‌های شماره‌دار برش می‌زد و «`4.`» را یتیم می‌کرد ← اصلاح به Lookbehind منفی اعداد (`(?<=[^0-9۰-۹]\.)`).
   6. **باگ ۶ (`loaders.py`):** پشتیبانی `utf-8-sig` برای حذف BOM و escape کاراکتر `|` در سلول‌های `.docx`.
-- **وضعیت دوره ۶:** ✅ ۴۶ از ۴۶ تست `pytest`، تست واقعی `rag_cli` روی `docs/`، کامپایل کامل و اسکن امنیتی پاس شد؛ آماده پوش به `origin/main` و ورود به **فاز ۴ (لایه جستجوی چندموتوره در وب)** در دوره بعد.
+- **وضعیت دوره ۶:** ✅ ۴۶ از ۴۶ تست `pytest`، تست واقعی `rag_cli` روی `docs/`، کامپایل کامل و اسکن امنیتی پاس شد؛ پوش به `origin/main` (کامیت `46629d2`).
+
+---
+
+## دوره ۷ — فاز ۴: لایه جستجوی چندموتوره در وب (Multi-Engine Meta-Search + SSRF Guard + Clean Persian Extractor)
+- **تاریخ:** ۲۰۲۶-۱۱-۲۹
+- **سرچ وب انجام‌شده:**
+  - بررسی وضعیت ۲۰۲۶ کتابخانه‌ها و APIهای جستجوی وب (`cloro.dev`، `dev.to/cloro`، `starlog.is`، `earezki.com`، `glama.ai`): تغییر نام `duckduckgo-search` به `ddgs` و الزام ساخت نمونه مجزا در هر Thread، تشخیص Rate-Limit با HTTP `202`/`429`، و الگوی Fallback زنجیره‌ای.
+  - بررسی استانداردهای یکسان‌سازی URL و دفاع SSRF (`WebNexus`، `singhajit.com`، `link-canonical`، `techinterview.org`): حذف پارامترهای ردیابی، کنترل IP خصوصی/متادیتای ابری روی هر هاپ Redirect و سقف حجم دریافتی `1 MiB`.
+  - بررسی استخراج تمیز متن صفحات و تاریخ انتشار (`trafilatura`، `scrapfly.io` و پارسر استاندارد HTML).
+- **تغییرات و فایل‌های ساخته‌شده:**
+  - `src/aaip/web/{__init__,url_utils,extractor,adapters,meta_search,web_cli}.py`
+  - `tests/test_phase4_meta_search.py` (تست‌های واحد، ۲۲ سناریوی خصمانه SSRF، ریدایرکت باز، Timeout موازی و Fallback — مجموع کل تست‌ها: ۷۳ تست)
+  - `docs/08-phase4-multi-engine-web-search-spec.md` + به‌روزرسانی `docs/00-requirements-and-rules.md` (ثبت الزام ۱۰۰٪ آنلاین بدون کامپیوتر محلی)، `docs/02-master-roadmap.md`، `README.md`، `requirements.txt` و `docs/CHANGELOG.md`
+- **دابل‌چک با مثال نقض (۴ باگ واقعی کشف و اصلاح شد):**
+  1. **باگ ۱ (امنیتی حیاتی در `url_utils.py`):** ارث‌بری `SSRFBlockedError` از `ValueError` باعث می‌شد بلوک `except ValueError:` خطای SSRF را روی IPهای مستقیم (`127.0.0.1`، `169.254.169.254`) بی‌صدا ببلعد ← جداسازی پارس IP از `_check_ip_address_safe()` خارج از `try/except ValueError`.
+  2. **باگ ۲ (امنیتی در `url_utils.py`):** مسدودسازی آی‌پی‌های مبهم POSIX اکتال (`0177.0.0.1`) و کوتاه‌شده (`127.1`) با `socket.inet_aton()`.
+  3. **باگ ۳ (`extractor.py` و `adapters.py`):** `\b` در Regex تاریخ ISO-8601 روی `"2026-10-15T08:30:00Z"` شکست می‌خورد (بین `5` و `T` مرز کلمه نیست) ← اصلاح به `(?<!\d)(\d{4}-\d{2}-\d{2})(?!\d)`.
+  4. **باگ ۴ (`extractor.py`):** قطعه‌شدن `<|im_start|>` و ثبت‌نشدن پرچم `injection_sanitized` برای `<tool_call>` خام یا HTML-escaped درون صفحات وب ← حفظ پیوستگی متن در `handle_data` و ردیابی صریح `saw_control_tag`.
+- **وضعیت دوره ۷:** ✅ ۷۳ از ۷۳ تست `pytest`، تست زنده ویکی‌پدیای فارسی (`web_cli`)، کامپایل کامل و اسکن امنیتی پاس شد؛ آماده پوش به `origin/main` و ورود به **فاز ۵ (موتور تطبیق اطلاعات + ماشین‌حساب امن SymPy)** در دوره بعد.

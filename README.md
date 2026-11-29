@@ -24,6 +24,7 @@
 | [`docs/05-phase1-deep-thinking-and-chat-engine.md`](docs/05-phase1-deep-thinking-and-chat-engine.md) | راهنمای فنی گام ۱.۳: بوستر ضدنشت تفکر عمیق فارسی، بسته طلایی ۲۴تایی، موتور گفتگوی پیوسته چندنوبتی و دابل‌چک دوره ۴ |
 | [`docs/06-phase2-tool-calling-and-grounding-spec.md`](docs/06-phase2-tool-calling-and-grounding-spec.md) | راهنمای فنی فاز ۲: قرارداد ۴ ابزار هسته‌ای Qwen2.5، ماسک ضدتوهم `<tool_response>`، بسته طلایی ۳۶تایی، Replay ۳۰٪ و دابل‌چک دوره ۵ |
 | [`docs/07-phase3-deep-hybrid-rag-spec.md`](docs/07-phase3-deep-hybrid-rag-spec.md) | راهنمای فنی فاز ۳: موتور RAG عمیق فارسی (BM25+، BGE-M3، RRF، Reranker، MMR، Multi-Hop، گارد Prompt Injection) و دابل‌چک دوره ۶ |
+| [`docs/08-phase4-multi-engine-web-search-spec.md`](docs/08-phase4-multi-engine-web-search-spec.md) | راهنمای فنی فاز ۴: جستجوی چندموتوره موازی در وب (۶ موتور رسمی، RRF/اجماع، دفاع SSRF، استخراج تمیز فارسی) و دابل‌چک دوره ۷ |
 | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | گزارش دقیق تمام دوره‌های فعالیت (سرچ ← تحلیل ← ساخت ← دابل‌چک با مثال نقض) |
 
 ---
@@ -53,6 +54,7 @@ AAIP/
 │   ├── 05-phase1-deep-thinking-and-chat-engine.md
 │   ├── 06-phase2-tool-calling-and-grounding-spec.md
 │   ├── 07-phase3-deep-hybrid-rag-spec.md
+│   ├── 08-phase4-multi-engine-web-search-spec.md
 │   └── CHANGELOG.md
 ├── eval/
 │   ├── phase1_persian_thinking_benchmark.jsonl  # بنچمارک ۳۰تایی فارسی، تفکر عمیق و مثال نقض
@@ -89,6 +91,12 @@ AAIP/
 │       │   ├── embeddings.py              # BGE-M3 + bge-reranker-v2-m3 و پشتیبان آفلاین بدون GPU
 │       │   ├── engine.py                  # موتور Deep Hybrid RAG (RRF، MMR، Multi-Hop، گارد تزریق)
 │       │   └── rag_cli.py                 # خط فرمان نمایه‌سازی و جستجوی چندمرحله‌ای RAG
+│       ├── web/
+│       │   ├── url_utils.py               # یکسان‌سازی لینک، امتیاز اعتبار دامنه و دفاع سخت SSRF
+│       │   ├── extractor.py               # واکشی ایمن (با چک SSRF در هر ریدایرکت) و استخراج تمیز فارسی
+│       │   ├── adapters.py                # ۶ آداپتور رسمی (Wikipedia/DDG/SearXNG/Brave/Google/Bing)
+│       │   ├── meta_search.py             # جستجوی موازی Async، RRF/اجماع و خروجی قرارداد web_search
+│       │   └── web_cli.py                 # خط فرمان جستجوی چندموتوره در وب
 │       └── eval/
 │           ├── evaluate_phase1.py         # ارزیابی مقایسه‌ای فاز ۱ (+ خلوص <think>)
 │           └── evaluate_phase2.py         # ارزیابی مقایسه‌ای فاز ۲ (ابزارها، ارجاع، تطبیق، امتناع)
@@ -97,7 +105,8 @@ AAIP/
     ├── test_phase1_training_and_eval.py       # تست‌های واحد و مثال‌های نقض گام ۱.۲
     ├── test_phase1_booster_and_chat_engine.py # تست‌های واحد و مثال‌های نقض گام ۱.۳
     ├── test_phase2_tools_and_grounding.py     # تست‌های واحد و مثال‌های نقض فاز ۲
-    └── test_phase3_deep_rag.py                # تست‌های واحد، مثال‌های نقض و تست واقعی فاز ۳ (۴۶ تست کل)
+    ├── test_phase3_deep_rag.py                # تست‌های واحد، مثال‌های نقض و تست واقعی فاز ۳
+    └── test_phase4_meta_search.py             # تست‌های واحد، ۲۲ سناریوی SSRF و موازی فاز ۴ (۷۳ تست کل)
 ```
 
 ---
@@ -114,7 +123,7 @@ AAIP/
   - [x] گام ۲.۱–۲.۴: اسکیما و پارسر ۴ ابزار رسمی Qwen2.5، ماسک ضدتوهم `<tool_response>`، بسته طلایی ۳۶تایی، پایپ‌لاین ضدنشت با Replay ۳۰٪ فاز ۱ و بنچمارک ۲۴تایی
   - [ ] گام ۲.۵: اجرای آموزش مرحله دوم روی پایه `AAIP-v1` و ثبت نتایج مقایسه‌ای `v1` در برابر `v2`
 - [x] **فاز ۳ (تکمیل در دوره ۶ ✅):** موتور RAG عمیق فارسی (`BM25+`، `BGE-M3`، `RRF k=60`، `Reranker`، `MMR`، بازیابی چندمرحله‌ای `hops=1..3`، گارد Prompt Injection و CLI)
-- [ ] **فاز ۴:** لایه جستجوی چندموتوره در وب (Meta-Search)
+- [x] **فاز ۴ (تکمیل در دوره ۷ ✅):** لایه جستجوی چندموتوره موازی در وب (۶ موتور رسمی، RRF/اجماع، دفاع SSRF، استخراج تمیز فارسی و CLI)
 - [ ] **فاز ۵:** موتور تطبیق اطلاعات (RAG + وب + دانش مدل) و ماشین‌حساب دقیق (Python/SymPy)
 - [ ] **فاز ۶:** اپلیکیشن کامل چت ادامه‌دار (Backend + رابط کاربری فارسی راست‌به‌چپ)
 - [ ] **فاز ۷:** ارزیابی سرتاسری، تست استرس با مثال نقض و دیپلوی نهایی
@@ -124,7 +133,7 @@ AAIP/
 ## اجرای تست‌ها، گفتگوی پیوسته و RAG عمیق فارسی
 
 ```bash
-# اجرای کل مجموعه تست‌های واحد و مثال‌های نقض (۴۶ تست)
+# اجرای کل مجموعه تست‌های واحد و مثال‌های نقض (۷۳ تست)
 PYTHONPATH=src pytest -v
 
 # اجرای آزمایشی موتور گفتگوی پیوسته فارسی بدون نیاز به GPU
@@ -133,6 +142,9 @@ PYTHONPATH=src python3 -m aaip.inference.chat_cli --demo
 # نمایه‌سازی و جستجوی چندمرحله‌ای RAG عمیق فارسی روی اسناد مخزن
 PYTHONPATH=src python3 -m aaip.rag.rag_cli index --input-dir docs --index-dir outputs/rag_index
 PYTHONPATH=src python3 -m aaip.rag.rag_cli query --index-dir outputs/rag_index --query "چرا استفاده از bf16 روی T4 ممنوع است؟" --hops 2
+
+# جستجوی چندموتوره موازی در وب (بدون نیاز به کلید API با ویکی‌پدیا و داک‌داک‌گو)
+PYTHONPATH=src python3 -m aaip.web.web_cli search --query "زبان برنامه‌نویسی پایتون" --engines wikipedia duckduckgo --max-results 4
 
 # اجرا با مدل ادغام‌شده AAIP-v1 (پس از آموزش روی Colab/Kaggle)
 PYTHONPATH=src python3 -m aaip.inference.chat_cli --model outputs/aaip-phase1-merged-bf16

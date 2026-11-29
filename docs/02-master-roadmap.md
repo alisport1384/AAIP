@@ -22,7 +22,7 @@
 فاز ۳: موتور RAG عمیق فارسی (BGE-M3 Hybrid + Reranker + Chunking فارسی + Multi-hop Deep RAG) [تکمیل در دوره ۶ ✅]
   │
   ▼
-فاز ۴: لایه جستجوی چندموتوره در وب (Meta-Search across Google/Bing/DDG/Brave/Wiki/SearXNG)
+فاز ۴: لایه جستجوی چندموتوره در وب (Meta-Search across Google/Bing/DDG/Brave/Wiki/SearXNG) [تکمیل در دوره ۷ ✅]
   │
   ▼
 فاز ۵: موتور تطبیق اطلاعات (RAG + وب + دانش داخلی) + موتور محاسبات دقیق (Python/SymPy Sandbox)
@@ -141,14 +141,14 @@
 
 ---
 
-### فاز ۴ — لایه جستجوی چندموتوره در وب (Multi-Engine Meta-Search)
-**هدف:** جستجوی هم‌زمان در چند موتور جستجو، یکپارچه‌سازی نتایج و استخراج محتوای تمیز صفحات.
+### فاز ۴ — لایه جستجوی چندموتوره در وب (Multi-Engine Meta-Search) ✅ *(تکمیل در دوره ۷)*
+**هدف:** جستجوی هم‌زمان در چند موتور جستجو، یکپارچه‌سازی نتایج، محافظت SSRF و استخراج محتوای تمیز صفحات.
 
-- **گام ۴.۱:** معماری پلاگینی `SearchEngineAdapter` برای موتورهای مختلف:
-  - لایه Meta-Search منبع‌باز (**SearXNG** — تجمیع ده‌ها موتور جستجو بدون قفل‌شدن به یک سرویس).
-  - آداپتورهای مستقیم رایگان/کلیددار: **DuckDuckGo**, **Wikipedia (fa/en)**, **Brave Search**, **Google CSE**, **Bing**, **Tavily** (هر کدام با کلید محیطی یا Fallback ایمن).
-- **گام ۴.۲:** اجرای موازی (`asyncio`) با Timeout مستقل برای هر موتور (اگر یک موتور خطا داد یا کند بود، بقیه نتایج را برگردانند).
-- **گام ۴.۳:** حذف لینک‌های تکراری (Canonical URL Dedup)، استخراج متن اصلی صفحه، تاریخ انتشار و امتیازدهی اعتبار دامنه.
+- **گام ۴.۱ ✅:** معماری پلاگینی `SearchEngineAdapter` (`src/aaip/web/adapters.py`) برای هر ۶ موتور رسمی فاز ۲:
+  - موتورهای بدون کلید (آماده اجرای ۱۰۰٪ آنلاین): **Wikipedia** (`fa.wikipedia.org` خودکار برای فارسی و `en` برای انگلیسی) و **DuckDuckGo** (`ddgs` / `duckduckgo_search` با نمونه تازه در هر فراخوانی + پشتیبان HTML-lite).
+  - موتورهای کلیددار/خصوصی: **SearXNG** (`SEARXNG_URL`)، **Brave Search** (`BRAVE_API_KEY`)، **Google CSE** (`GOOGLE_API_KEY`/`GOOGLE_CSE_ID`) و **Bing** (`BING_API_KEY`) همراه با Fallback خودکار.
+- **گام ۴.۲ ✅:** اجرای موازی (`asyncio.gather(..., return_exceptions=True)`) با `Timeout` مستقل برای هر موتور و گزارش وضعیت هر موتور (`src/aaip/web/meta_search.py`).
+- **گام ۴.۳ ✅:** یکسان‌سازی لینک و حذف تکراری بین‌موتوری با امتیازدهی RRF + اجماع + اعتبار دامنه (`src/aaip/web/url_utils.py`)، نگهبان سخت‌گیرانه **SSRF** (در درخواست اول و هر هاپ ریدایرکت)، استخراج متن اصلی و تاریخ انتشار با گارد Prompt Injection (`src/aaip/web/extractor.py`)، خط فرمان `web_cli.py` و مستندسازی در `docs/08-phase4-multi-engine-web-search-spec.md` (**۷۳ تست `pytest` پاس**).
 
 ---
 

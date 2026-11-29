@@ -1,6 +1,14 @@
 # Core
 pyyaml>=6.0
 pydantic>=2.0
+httpx>=0.27.0
+
+# Optional Phase 3 & 4 production boosters (install online when needed):
+# sentence-transformers>=3.0.0   # BAAI/bge-m3 + BAAI/bge-reranker-v2-m3
+# pypdf>=4.0.0                   # PDF loader for Persian RAG
+# python-docx>=1.1.0             # DOCX loader for Persian RAG
+# ddgs>=9.0.0                    # DuckDuckGo metasearch client
+# trafilatura>=2.0.0             # Advanced HTML article boilerplate extractor
 
 # Training & Fine-Tuning (Phase 1+)
 torch>=2.3.0
