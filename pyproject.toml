@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "aaip"
-version = "0.1.0"
+version = "1.0.0"
 description = "AAIP: Persian Deep-Thinking, RAG, Multi-Engine Search & Reconciliation Assistant on Qwen2.5-0.5B-Instruct"
 readme = "README.md"
 requires-python = ">=3.10"

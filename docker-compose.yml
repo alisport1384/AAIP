@@ -1,0 +1,63 @@
+# AAIP v1.0.0 — Production Docker Compose (Web App + Optional GGUF CPU Server)
+services:
+  aaip-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: aaip-web-app
+    ports:
+      - "${PORT:-7860}:7860"
+    environment:
+      PORT: "7860"
+      AAIP_DATA_DIR: "/home/user/aaip_data"
+      AAIP_PRELOAD_DOCS: "/home/user/app/docs"
+      AAIP_BACKEND: "${AAIP_BACKEND:-auto}"
+      AAIP_LLM_BASE_URL: "${AAIP_LLM_BASE_URL:-}"
+      AAIP_LLM_MODEL: "${AAIP_LLM_MODEL:-}"
+      AAIP_LLM_API_KEY: "${AAIP_LLM_API_KEY:-}"
+      AAIP_GGUF_MODEL_PATH: "${AAIP_GGUF_MODEL_PATH:-}"
+      BRAVE_API_KEY: "${BRAVE_API_KEY:-}"
+      SEARXNG_URL: "${SEARXNG_URL:-}"
+      GOOGLE_API_KEY: "${GOOGLE_API_KEY:-}"
+      GOOGLE_CSE_ID: "${GOOGLE_CSE_ID:-}"
+      BING_API_KEY: "${BING_API_KEY:-}"
+    volumes:
+      - aaip_runtime_data:/home/user/aaip_data
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7860/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 2G
+
+  # Optional profile: run quantized AAIP-Qwen2.5-0.5B GGUF on CPU via llama.cpp server
+  # Activate with: docker compose --profile gguf up -d
+  llama-cpp-server:
+    image: ghcr.io/ggml-org/llama.cpp:server
+    profiles: ["gguf"]
+    container_name: aaip-llama-server
+    command:
+      - "-m"
+      - "/models/aaip-qwen2.5-0.5b-Q8_0.gguf"
+      - "--host"
+      - "0.0.0.0"
+      - "--port"
+      - "8080"
+      - "--ctx-size"
+      - "4096"
+      - "--jinja"
+    volumes:
+      - ./models:/models:ro
+    expose:
+      - "8080"
+    restart: unless-stopped
+
+volumes:
+  aaip_runtime_data:

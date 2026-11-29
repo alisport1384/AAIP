@@ -27,6 +27,7 @@
 | [`docs/08-phase4-multi-engine-web-search-spec.md`](docs/08-phase4-multi-engine-web-search-spec.md) | راهنمای فنی فاز ۴: جستجوی چندموتوره موازی در وب (۶ موتور رسمی، RRF/اجماع، دفاع SSRF، استخراج تمیز فارسی) و دابل‌چک دوره ۷ |
 | [`docs/09-phase5-reconciler-and-calculator-spec.md`](docs/09-phase5-reconciler-and-calculator-spec.md) | راهنمای فنی فاز ۵: موتور تطبیق اطلاعات (RAG + وب + مدل)، ماشین‌حساب امن AST/SymPy، تقویم جلالی برکوفسکی و دابل‌چک دوره ۸ |
 | [`docs/10-phase6-fullstack-web-app-spec.md`](docs/10-phase6-fullstack-web-app-spec.md) | راهنمای فنی فاز ۶: اپلیکیشن کامل ۱۰۰٪ آنلاین فارسی RTL (`FastAPI SSE`، آپلود امن RAG، کشوی تفکر، HF Spaces / Colab) و دابل‌چک دوره ۹ |
+| [`docs/11-phase7-e2e-stress-and-release-report.md`](docs/11-phase7-e2e-stress-and-release-report.md) | گزارش نهایی فاز ۷ (`v1.0.0`): نتایج ۷ گیت سرتاسری، تست استرس ۱۰ نوبتی، کش TTL، پایپ‌لاین GGUF و بسته دیپلوی ۱۰۰٪ آنلاین |
 | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | گزارش دقیق تمام دوره‌های فعالیت (سرچ ← تحلیل ← ساخت ← دابل‌چک با مثال نقض) |
 
 ---
@@ -39,7 +40,9 @@ AAIP/
 ├── pyproject.toml
 ├── requirements.txt
 ├── requirements-app.txt                   # وابستگی‌های سبک اجرای ۱۰۰٪ آنلاین وب‌اپ فاز ۶
-├── Dockerfile                             # داکرفایل استاندارد Hugging Face Spaces (UID 1000، پورت 7860)
+├── Dockerfile                             # داکرفایل سخت‌سازی‌شده HF Spaces (UID 1000، پورت 7860، HEALTHCHECK)
+├── .dockerignore                          # حذف فایل‌های غیرتولیدی از بیلد Docker
+├── docker-compose.yml                     # استقرار تولیدی Docker Compose (+ پروفایل اختیاری llama-cpp-server)
 ├── deploy/
 │   └── huggingface_space_README.md        # هدر YAML و راهنمای استقرار مرورگری روی Hugging Face Spaces
 ├── .gitignore
@@ -63,13 +66,15 @@ AAIP/
 │   ├── 08-phase4-multi-engine-web-search-spec.md
 │   ├── 09-phase5-reconciler-and-calculator-spec.md
 │   ├── 10-phase6-fullstack-web-app-spec.md
+│   ├── 11-phase7-e2e-stress-and-release-report.md
 │   └── CHANGELOG.md
 ├── eval/
 │   ├── phase1_persian_thinking_benchmark.jsonl  # بنچمارک ۳۰تایی فارسی، تفکر عمیق و مثال نقض
 │   └── phase2_tool_grounding_benchmark.jsonl    # بنچمارک ۲۴تایی ابزارها، RAG Grounding، تطبیق و امتناع
 ├── notebooks/
-│   ├── phase1_train_colab_kaggle.ipynb    # نوت‌بوک یک‌کلیکه آموزش آنلاین روی Colab / Kaggle
-│   └── phase6_launch_web_app_colab.ipynb  # نوت‌بوک یک‌کلیکه اجرای وب‌اپ فارسی AAIP روی Colab با لینک HTTPS
+│   ├── phase1_train_colab_kaggle.ipynb                   # نوت‌بوک یک‌کلیکه آموزش آنلاین روی Colab / Kaggle
+│   ├── phase6_launch_web_app_colab.ipynb                 # نوت‌بوک یک‌کلیکه اجرای وب‌اپ فارسی AAIP روی Colab با لینک HTTPS
+│   └── phase7_full_pipeline_export_and_deploy_colab.ipynb # نوت‌بوک جامع فاز ۷: ارزیابی، تبدیل GGUF و دیپلوی HF Spaces
 ├── src/
 │   └── aaip/
 │       ├── __init__.py
@@ -93,10 +98,12 @@ AAIP/
 │       │   ├── prepare_phase1_data.py     # CLI ساخت دیتاست پاک‌سازی‌شده فاز ۱ + بوست تفکر
 │       │   ├── prepare_phase2_data.py     # CLI ساخت دیتاست ضدنشت فاز ۲ + Replay ۳۰٪ فاز ۱
 │       │   ├── train_sft.py               # CLI آموزش LoRA (فاز ۱ و فاز ۲) با Auto-Resume
-│       │   └── merge_export.py            # ادغام fp32 و خروجی bf16/fp16 با تست NaN و Logits
+│       │   ├── merge_export.py            # ادغام fp32 و خروجی bf16/fp16 با تست NaN و Logits
+│       │   └── export_gguf.py             # تبدیل ۲مرحله‌ای GGUF (f16/bf16 ← Q8_0/Q5_K_M/Q4_K_M) + بازرس هدر
 │       ├── inference/
 │       │   ├── session_store.py           # ذخیره اتمی جلسات گفتگو (جداسازی UI thinking از prompt)
 │       │   ├── chat_engine.py             # موتور گفتگوی پیوسته چندنوبتی + خلاصه‌سازی چرخشی + /think
+│       │   ├── gguf_backend.py            # بک‌اند سبک CPU/GPU برای اجرای فایل‌های GGUF (`llama-cpp-python`)
 │       │   └── chat_cli.py                # رابط تعاملی ترمینال برای گفتگوی ادامه‌دار فارسی
 │       ├── rag/
 │       │   ├── loaders.py                 # بارگذاری چندفرمته (MD/TXT/JSON/PDF/DOCX) + ترمیم NFKC فارسی
@@ -112,14 +119,18 @@ AAIP/
 │       │   ├── meta_search.py             # جستجوی موازی Async، RRF/اجماع و خروجی قرارداد web_search
 │       │   └── web_cli.py                 # خط فرمان جستجوی چندموتوره در وب
 │       ├── app/
+│       │   ├── cache.py                   # کش محدود LRU+TTL برای RAG و وب با ابطال فوری پس از تغییرات
 │       │   ├── rag_manager.py             # مدیریت امن آپلود، متن مستقیم، حذف اتمی و بازسازی نمایه RAG
-│       │   ├── orchestrator.py            # ارکستراتور ناهمگام SSE (حالت ابری بدون GPU + مدل ابری + HF)
-│       │   ├── server.py                  # سرور FastAPI + استریم SSE + اندپوینت‌های گفتگو و RAG
+│       │   ├── orchestrator.py            # ارکستراتور ناهمگام SSE (ابری بدون GPU / OpenAI / HF / GGUF)
+│       │   ├── server.py                  # سرور FastAPI v1.0.0 + استریم SSE + اندپوینت‌های گفتگو و RAG
 │       │   ├── __main__.py                # اجراکننده CLI (`python -m aaip.app`)
 │       │   └── static/                    # رابط کاربری فارسی راست‌به‌چپ (index.html, styles.css, app.js)
+│       ├── deploy/
+│       │   └── push_hf_space.py           # بسته‌بندی امن، اسکن ضدنشت و انتشار تک‌دستوری روی HF Docker Spaces
 │       └── eval/
 │           ├── evaluate_phase1.py         # ارزیابی مقایسه‌ای فاز ۱ (+ خلوص <think>)
-│           └── evaluate_phase2.py         # ارزیابی مقایسه‌ای فاز ۲ (ابزارها، ارجاع، تطبیق، امتناع)
+│           ├── evaluate_phase2.py         # ارزیابی مقایسه‌ای فاز ۲ (ابزارها، ارجاع، تطبیق، امتناع)
+│           └── evaluate_e2e_phase7.py     # مجموعه ارزیابی سرتاسری ۷گیته و تست استرس ۱۰ نوبتی فاز ۷
 └── tests/
     ├── test_phase1_data_pipeline.py           # تست‌های واحد و مثال‌های نقض گام ۱.۱
     ├── test_phase1_training_and_eval.py       # تست‌های واحد و مثال‌های نقض گام ۱.۲
@@ -128,7 +139,8 @@ AAIP/
     ├── test_phase3_deep_rag.py                # تست‌های واحد، مثال‌های نقض و تست واقعی فاز ۳
     ├── test_phase4_meta_search.py             # تست‌های واحد، ۲۲ سناریوی SSRF و موازی فاز ۴
     ├── test_phase5_reconciler_and_calculator.py # تست‌های RCE/DoS، تقویم جلالی، تطبیق و دیسپچر
-    └── test_phase6_web_app.py                 # تست‌های SSE، امنیت آپلود، چت پیوسته و حلقه ابزار (۱۰۷ تست کل)
+    ├── test_phase6_web_app.py                 # تست‌های SSE، امنیت آپلود، چت پیوسته و حلقه ابزار
+    └── test_phase7_e2e_gguf_and_deploy.py     # تست‌های کش، GGUF، دیپلوی HF Space و استرس ۷گیته (۱۱۴ تست کل)
 ```
 
 ---
@@ -148,15 +160,24 @@ AAIP/
 - [x] **فاز ۴ (تکمیل در دوره ۷ ✅):** لایه جستجوی چندموتوره موازی در وب (۶ موتور رسمی، RRF/اجماع، دفاع SSRF، استخراج تمیز فارسی و CLI)
 - [x] **فاز ۵ (تکمیل در دوره ۸ ✅):** موتور تطبیق اطلاعات (`RAG + وب + مدل`)، ماشین‌حساب امن AST/SymPy، تقویم دقیق جلالی و دیسپچر یکپارچه ۴ ابزار
 - [x] **فاز ۶ (تکمیل در دوره ۹ ✅):** اپلیکیشن کامل چت ادامه‌دار ۱۰۰٪ آنلاین (`FastAPI SSE` + رابط کاربری فارسی RTL + مدیریت امن اسناد RAG + `Dockerfile` / HF Spaces / Colab)
-- [ ] **فاز ۷:** ارزیابی سرتاسری، تست استرس با مثال نقض و دیپلوی نهایی
+- [x] **فاز ۷ (تکمیل در دوره ۱۰ ✅ — انتشار `v1.0.0`):** ارزیابی سرتاسری ۷گیته و استرس ۱۰ نوبتی، کش LRU+TTL، تبدیل و اجرای `GGUF` (`llama.cpp`) و بسته دیپلوی ۱۰۰٪ آنلاین (`Dockerfile` / Compose / `push_hf_space` / Colab)
 
 ---
 
-## اجرای تست‌ها، وب‌اپلیکیشن فارسی و ابزارها
+## اجرای تست‌ها، وب‌اپلیکیشن فارسی، ارزیابی سرتاسری و استقرار
 
 ```bash
-# اجرای کل مجموعه تست‌های واحد و مثال‌های نقض (۱۰۷ تست)
+# اجرای کل مجموعه تست‌های واحد و مثال‌های نقض (۱۱۴ تست)
 PYTHONPATH=src pytest -v
+
+# اجرای ۷ گیت ارزیابی سرتاسری و تست استرس ۱۰ نوبتی فاز ۷ (تولید گزارش آماده انتشار)
+PYTHONPATH=src python3 -m aaip.eval.evaluate_e2e_phase7 --output-md docs/11-phase7-e2e-stress-and-release-report.md
+
+# تست خشک بسته‌بندی و اسکن امنیتی Hugging Face Docker Space (بدون نیاز به توکن)
+PYTHONPATH=src python3 -m aaip.deploy.push_hf_space --repo-id <your-hf-user>/aaip-assistant --dry-run
+
+# انتشار واقعی روی Hugging Face Docker Space (نیازمند متغیر محیطی HF_TOKEN با دسترسی Write)
+HF_TOKEN=hf_... PYTHONPATH=src python3 -m aaip.deploy.push_hf_space --repo-id <your-hf-user>/aaip-assistant
 
 # اجرای اپلیکیشن کامل وب فارسی RTL روی پورت 7860 (با پیش‌بارگذاری اسناد پروژه در RAG)
 PYTHONPATH=src AAIP_PRELOAD_DOCS=docs python3 -m aaip.app --host 0.0.0.0 --port 7860

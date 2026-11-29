@@ -207,4 +207,27 @@
   3. **باگ ۳ (`orchestrator.py`):** افزودن گارد منع اجرای ابزار غیرفعال (`tool_disabled_by_user`) و پاسخ Fallback هنگام رسیدن به `MAX_TOOL_ROUNDS` در حلقه‌های LLM (`openai_compatible` و `huggingface`).
   4. **باگ ۴ (`orchestrator.py` و `app.js`):** فعال‌سازی خودکار کشوی تفکر در حالت `auto` هنگام اجرای ابزارها + Nonce یکتا در رندرر بلوک کد و پارس `\r?\n\r?\n` در استریم SSE.
   5. **باگ ۵ (`orchestrator.py` و `index.html`):** دقت شمارش «نوبت قبلی» در خلاصه مکالمه و هم‌راستایی کامل هر ۴ پرامپت نمونه UI.
-- **وضعیت دوره ۹:** ✅ ۱۰۷ از ۱۰۷ تست `pytest`، ممیزی Node.js JS/XSS، اجرای زنده سرور `uvicorn 0.0.0.0:7860` (پاسخ زنده ۷۲ فریم SSE روی ۱۱ سند فارسی پیش‌بارگذاری‌شده)، کامپایل کامل و اسکن امنیتی پاس شد؛ آماده پوش به `origin/main` و ورود به **فاز ۷ (ارزیابی سرتاسری، تست استرس با مثال نقض و دیپلوی نهایی)**.
+- **وضعیت دوره ۹:** ✅ ۱۰۷ از ۱۰۷ تست `pytest`، ممیزی Node.js JS/XSS، اجرای زنده سرور `uvicorn 0.0.0.0:7860`، کامپایل کامل و اسکن امنیتی پاس شد؛ پوش به `origin/main` (کامیت `16a5eac`).
+
+---
+
+## دوره ۱۰ — فاز ۷ (انتشار `v1.0.0`): ارزیابی سرتاسری ۷گیته و استرس ۱۰ نوبتی، کش TTL، خروجی `GGUF` و بسته دیپلوی ۱۰۰٪ آنلاین
+- **تاریخ:** ۲۰۲۶-۱۱-۲۹
+- **سرچ وب انجام‌شده:**
+  - بررسی آخرین استاندارد ۲۰۲۶ تبدیل `Qwen2.5` به `GGUF` با `llama.cpp` (`convert_hf_to_gguf.py` + `llama-quantize` بیلدشده با CMake): الزام ادغام کامل وزن‌ها پیش از تبدیل، اجبار رویکرد ۲مرحله‌ای (`f16/bf16` در مرحله ۱، هرگز K-quant مستقیم)، و برتری `Q8_0` (~۵۳۰ مگابایت) به‌عنوان پیش‌فرض طلایی برای حفظ دقت فارسی و JSON در مدل `0.5B`.
+  - بررسی استاندارد ۲۰۲۶ `Dockerfile` و `docker-compose.yml` برای FastAPI + SSE: استفاده از `HEALTHCHECK` بومی پایتون (`urllib.request` بدون نیاز به `curl` در slim)، حذف فایل‌های غیرتولیدی با `.dockerignore` و پرهیز از `GZipMiddleware` سراسری روی SSE.
+  - بررسی استقرار خودکار Hugging Face Docker Spaces با `HfApi.create_repo(..., repo_type="space", space_sdk="docker")` و `upload_folder` (صرفاً با متغیر محیطی `HF_TOKEN`).
+- **تغییرات و فایل‌های ساخته‌شده:**
+  - `src/aaip/app/cache.py` + اتصال به `rag_manager.py`، `orchestrator.py` و `server.py` (ارتقاء نسخه به `1.0.0`، نمایش آمار کش در `/api/health`، ابطال فوری کش RAG هنگام آپلود/حذف سند، پشتیبانی بک‌اند `gguf`)
+  - `src/aaip/training/export_gguf.py` (ممیزی مدل ادغام‌شده، پلن ۲مرحله‌ای `f16/bf16 ← Q8_0/Q5_K_M/Q4_K_M`، بازرس باینری هدر GGUF)
+  - `src/aaip/inference/gguf_backend.py` (بک‌اند `GGUFGenerationBackend` سازگار با حلقه `<tool_call>` کوئن)
+  - `src/aaip/deploy/{__init__,push_hf_space}.py` (بسته‌بندی پاک HF Docker Space با اعتبارسنجی YAML و اسکن ضدنشت توکن)
+  - `src/aaip/eval/evaluate_e2e_phase7.py` + گزارش تولیدشده `docs/11-phase7-e2e-stress-and-release-report.md`
+  - ارتقاء `Dockerfile` (`HEALTHCHECK` پایتونی)، ساخت `.dockerignore`، `docker-compose.yml`، نوت‌بوک جامع `notebooks/phase7_full_pipeline_export_and_deploy_colab.ipynb` و ارتقاء `pyproject.toml` به `1.0.0`
+  - `tests/test_phase7_e2e_gguf_and_deploy.py` (مجموع کل تست‌ها: ۱۱۴ تست)
+- **دابل‌چک با مثال نقض (۴ باگ واقعی کشف و اصلاح شد):**
+  1. **باگ ۱ (`evaluate_e2e_phase7.py`):** ایمپورت `validate_url_ssrf_safe` به‌جای نام دقیق `validate_ssrf_url` ← اصلاح و هر ۱۰ بردار SSRF پاس شد.
+  2. **باگ ۲ (`evaluate_e2e_phase7.py`):** خروجی معادله `2*x + 5 = 17` مجموعه جواب `"[6]"` است نه `"6"` ← اصلاح و گیت ۵ پاس شد.
+  3. **باگ ۳ (`deploy/__init__.py`):** ایمپورت زودهنگام `push_hf_space` در `__init__.py` باعث هشدار `runpy` هنگام اجرای `python3 -m aaip.deploy.push_hf_space` می‌شد ← تبدیل به `__getattr__` تنبل با صفر هشدار.
+  4. **آزمون‌های نقض سخت‌پسند پاس‌شده:** رد پوشه LoRA ادغام‌نشده و وزن ۰بایتی و K-quant مستقیم در GGUF، رد هدر GGUF خراب، ایزولاسیون deepcopy در `BoundedTTLCache` + ابطال آنی پس از حذف سند، و توقف قطعی بسته‌بندی HF Space در صورت وجود الگوی توکن `hf_...`.
+- **وضعیت دوره ۱۰:** ✅ ۱۱۴ از ۱۱۴ تست `pytest`، ۷ از ۷ گیت پذیرش سرتاسری (`READY FOR v1.0.0`)، اجرای زنده نسخه `v1.0.0` روی `0.0.0.0:7860`، `push_hf_space --dry-run` (۷۳ فایل پاک)، کامپایل کامل و اسکن امنیتی پاس شد؛ آماده پوش نهایی نسخه `v1.0.0` به `origin/main`.

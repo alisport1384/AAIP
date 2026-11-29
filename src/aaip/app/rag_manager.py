@@ -176,6 +176,7 @@ class RAGWorkspaceManager:
         self.manifest_path = self.root / "documents_manifest.json"
         self.max_upload_bytes = max_upload_bytes
         self._lock = threading.RLock()
+        self._change_listeners: list[Any] = []
 
         self.root.mkdir(parents=True, exist_ok=True)
         self.upload_dir.mkdir(parents=True, exist_ok=True)
@@ -185,6 +186,18 @@ class RAGWorkspaceManager:
         self._docs: dict[str, ManagedDocument] = {}
         self.engine = self._load_or_init_engine()
         self._load_manifest()
+
+    def register_change_listener(self, callback: Any) -> None:
+        """Register a zero-arg callback fired whenever documents are indexed or deleted."""
+        with self._lock:
+            self._change_listeners.append(callback)
+
+    def _notify_change_locked(self) -> None:
+        for cb in list(self._change_listeners):
+            try:
+                cb()
+            except Exception:
+                continue
 
     def _load_or_init_engine(self) -> DeepHybridRAGEngine:
         idx_file = self.index_dir / "rag_index.json"
@@ -310,6 +323,7 @@ class RAGWorkspaceManager:
         self._docs[doc_record.doc_id] = doc_record
         self.engine.save(self.index_dir)
         self._save_manifest_locked()
+        self._notify_change_locked()
 
         return {
             "status": "indexed",
@@ -479,6 +493,7 @@ class RAGWorkspaceManager:
             path = self._safe_dest_path(rec.stored_filename)
             path.unlink(missing_ok=True)
             self._rebuild_index_locked()
+            self._notify_change_locked()
             return True
 
     def list_documents(self) -> list[ManagedDocument]:

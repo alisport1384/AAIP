@@ -186,12 +186,15 @@ def create_app(
             chat_config=chat_config,
         )
 
+    # Always invalidate RAG query cache immediately whenever docs are uploaded or deleted!
+    rag_mgr.register_change_listener(agent.invalidate_rag_cache)
+
     stream_semaphore = asyncio.Semaphore(max(1, int(max_concurrent_streams)))
 
     app = FastAPI(
         title="AAIP — دستیار هوش مصنوعی فارسی",
         description="Persian Deep-Thinking, Deep Hybrid RAG, Multi-Engine Search, Reconciliation & Safe Calculator App",
-        version="0.6.0",
+        version="1.0.0",
     )
 
     # Expose handles on app.state for clean inspection & tests
@@ -229,10 +232,11 @@ def create_app(
         return {
             "status": "ok",
             "app": "AAIP",
-            "version": "0.6.0",
+            "version": "1.0.0",
             "backend_mode": agent.backend_mode,
             "sessions_count": len(session_store.list_sessions()),
             "rag": rag_stats,
+            "cache": agent.cache_stats(),
             "configured_web_engines": configured_engines,
         }
 

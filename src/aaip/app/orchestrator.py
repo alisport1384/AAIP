@@ -34,6 +34,7 @@ from typing import Any, Final
 
 import httpx
 
+from aaip.app.cache import BoundedTTLCache
 from aaip.data.persian_cleaner import normalize_persian_text
 from aaip.inference.chat_engine import (
     ChatEngineConfig,
@@ -383,6 +384,9 @@ class AAIPAgentOrchestrator:
         backend_mode: str = "auto",
         openai_backend: OpenAICompatibleAsyncBackend | None = None,
         hf_backend: Any | None = None,
+        rag_cache_ttl: float = 300.0,
+        web_cache_ttl: float = 90.0,
+        cache_max_entries: int = 64,
     ) -> None:
         self.session_store = session_store
         self.dispatcher = dispatcher
@@ -391,18 +395,30 @@ class AAIPAgentOrchestrator:
         self.openai_backend = openai_backend
         self.hf_backend = hf_backend
         self.backend_mode = self._resolve_backend_mode(backend_mode)
+        self.rag_cache = BoundedTTLCache(max_entries=cache_max_entries, ttl_seconds=rag_cache_ttl)
+        self.web_cache = BoundedTTLCache(max_entries=cache_max_entries, ttl_seconds=web_cache_ttl)
+
+    def invalidate_rag_cache(self) -> int:
+        """Clear cached RAG lookups immediately after document upload or deletion."""
+        return self.rag_cache.clear()
+
+    def cache_stats(self) -> dict[str, Any]:
+        return {
+            "rag": self.rag_cache.stats(),
+            "web": self.web_cache.stats(),
+        }
 
     def _resolve_backend_mode(self, requested: str) -> str:
         req = (requested or "auto").strip().lower()
         if req == "openai_compatible" and self.openai_backend is not None:
             return "openai_compatible"
-        if req == "huggingface" and self.hf_backend is not None:
-            return "huggingface"
+        if req in {"huggingface", "gguf"} and self.hf_backend is not None:
+            return req
         if req == "auto":
             if self.openai_backend is not None:
                 return "openai_compatible"
             if self.hf_backend is not None:
-                return "huggingface"
+                return "gguf" if self.hf_backend.__class__.__name__.startswith("GGUF") else "huggingface"
         return "orchestrated"
 
     @classmethod
@@ -428,9 +444,19 @@ class AAIPAgentOrchestrator:
                 api_key=api_key,
             )
 
+        gguf_path = os.getenv("AAIP_GGUF_MODEL_PATH", "").strip()
+        if gguf_path and requested in {"auto", "gguf"} and openai_backend is None:
+            from aaip.inference.gguf_backend import GGUFGenerationBackend
+
+            hf_backend = GGUFGenerationBackend(
+                gguf_path,
+                n_ctx=int(os.getenv("AAIP_GGUF_N_CTX", "4096")),
+                n_gpu_layers=int(os.getenv("AAIP_GGUF_GPU_LAYERS", "0")),
+            )
+
         hf_model_path = os.getenv("AAIP_MODEL_PATH", "").strip()
         hf_adapter_path = os.getenv("AAIP_ADAPTER_PATH", "").strip() or None
-        if hf_model_path and requested in {"auto", "huggingface"} and openai_backend is None:
+        if hf_model_path and requested in {"auto", "huggingface"} and openai_backend is None and hf_backend is None:
             from aaip.inference.chat_engine import HuggingFaceGenerationBackend
 
             hf_backend = HuggingFaceGenerationBackend(
@@ -446,6 +472,29 @@ class AAIPAgentOrchestrator:
             openai_backend=openai_backend,
             hf_backend=hf_backend,
         )
+
+    async def _execute_tool_with_cache(
+        self, tool_name: str, arguments: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Dispatch tool call using bounded LRU+TTL cache for deterministic RAG/Web queries."""
+        cache: BoundedTTLCache | None = None
+        cache_key = ""
+        if tool_name == "rag_search":
+            cache = self.rag_cache
+            cache_key = json.dumps(arguments, sort_keys=True, ensure_ascii=False)
+        elif tool_name == "web_search":
+            cache = self.web_cache
+            cache_key = json.dumps(arguments, sort_keys=True, ensure_ascii=False)
+
+        if cache is not None:
+            cached = cache.get(cache_key)
+            if cached is not None:
+                return cached
+
+        payload = await self.dispatcher.execute(tool_name, arguments)
+        if cache is not None and payload.get("status") == "ok":
+            cache.set(cache_key, payload)
+        return payload
 
     async def _run_tool(
         self,
@@ -465,7 +514,7 @@ class AAIPAgentOrchestrator:
         }
         t0 = time.perf_counter()
         try:
-            payload = await self.dispatcher.execute(tool_name, arguments)
+            payload = await self._execute_tool_with_cache(tool_name, arguments)
             duration_ms = round((time.perf_counter() - t0) * 1000, 1)
             ok = payload.get("status") != "error"
             end_evt = {
@@ -586,7 +635,7 @@ class AAIPAgentOrchestrator:
                 resolved_mode=resolved_mode,
                 is_disconnected=is_disconnected,
             )
-        elif self.backend_mode == "huggingface" and self.hf_backend is not None:
+        elif self.backend_mode in {"huggingface", "gguf"} and self.hf_backend is not None:
             gen = self._run_huggingface_tool_loop(
                 session=session,
                 cleaned_input=cleaned_input,
@@ -734,8 +783,8 @@ class AAIPAgentOrchestrator:
 
             t0 = time.perf_counter()
             rag_res, web_res = await asyncio.gather(
-                self.dispatcher.execute("rag_search", rag_args),
-                self.dispatcher.execute("web_search", web_args),
+                self._execute_tool_with_cache("rag_search", rag_args),
+                self._execute_tool_with_cache("web_search", web_args),
                 return_exceptions=True,
             )
             dur_ms = round((time.perf_counter() - t0) * 1000, 1)

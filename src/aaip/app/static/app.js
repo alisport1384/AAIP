@@ -253,6 +253,7 @@
         orchestrated: "آنلاین · ارکستراتور ابزارها",
         openai_compatible: "آنلاین · مدل ابری متصل",
         huggingface: "آنلاین · AAIP-Qwen2.5",
+        gguf: "آنلاین · AAIP GGUF CPU",
       };
       el.backendModeBadge.textContent = modeMap[h.backend_mode] || `آنلاین · ${h.backend_mode}`;
     } catch (_) {
