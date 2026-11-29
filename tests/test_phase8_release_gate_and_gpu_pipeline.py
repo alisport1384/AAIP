@@ -238,6 +238,8 @@ def test_phase1_and_phase2_gpu_notebooks_valid_with_2026_torchao_fix_and_zero_se
         assert "--save-steps 40" in joined
         assert "aaip.eval.release_gate" in joined
         assert "aaip.training.merge_export" in joined
+        assert "sys.path.insert(0" in joined
+        assert "--max-new-tokens 1024" in joined
 
     # Verify T4 Qwen2.5 151,936-vocab OOM guards in both YAML configs
     for cfg_name in ("phase1_persian_thinking.yaml", "phase2_tool_grounding.yaml"):
@@ -246,3 +248,28 @@ def test_phase1_and_phase2_gpu_notebooks_valid_with_2026_torchao_fix_and_zero_se
         assert cfg["gradient_accumulation_steps"] == 16
         assert cfg["group_by_length"] is True
         assert cfg["save_steps"] <= 50
+
+
+def test_evaluate_phase1_summarize_reports_tag_reason_counts() -> None:
+    from aaip.eval.evaluate_phase1 import score_response, summarize_scores
+
+    items = [
+        {
+            "id": "p1",
+            "category": "reasoning",
+            "expect_thinking": True,
+            "messages": [{"role": "user", "content": "مسئله"}],
+        },
+        {
+            "id": "p2",
+            "category": "direct",
+            "expect_thinking": False,
+            "messages": [{"role": "user", "content": "سلام"}],
+        },
+    ]
+    s1 = score_response(items[0], "<think>بررسی مرحله به مرحله مسئله فارسی بدون بسته شدن تگ...")
+    s2 = score_response(items[1], "سلام! چطور می‌توانم کمکتان کنم؟")
+    summary = summarize_scores([s1, s2])
+    assert summary["tag_reason_counts"]["malformed_think_tags:['<think>']"] == 1
+    assert summary["tag_reason_counts"]["no_think_block"] == 1
+

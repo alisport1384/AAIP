@@ -157,6 +157,10 @@ def summarize_scores(scored_items: list[dict[str, Any]]) -> dict[str, Any]:
     think_items = [x for x in scored_items if x["expect_thinking"]]
     direct_items = [x for x in scored_items if not x["expect_thinking"]]
 
+    tag_reason_counts: dict[str, int] = defaultdict(int)
+    for row in scored_items:
+        tag_reason_counts[str(row.get("tag_reason", "unknown"))] += 1
+
     return {
         "count": n,
         "structural_pass_rate": _rate("structural_pass", scored_items),
@@ -171,6 +175,7 @@ def summarize_scores(scored_items: list[dict[str, Any]]) -> dict[str, Any]:
         "avg_persian_ratio": round(
             sum(x["persian_letter_ratio"] for x in scored_items) / n, 4
         ),
+        "tag_reason_counts": dict(sorted(tag_reason_counts.items())),
         "per_category_pass_rate": {
             cat: _rate("structural_pass", rows) for cat, rows in sorted(by_cat.items())
         },
@@ -281,9 +286,12 @@ def evaluate_model_live(
         expect_think = bool(item.get("expect_thinking", False))
         temp = thinking_temperature if expect_think else direct_temperature
         top_p = thinking_top_p if expect_think else direct_top_p
+        # Persian <think>...</think> + final answer needs >=1024 tokens (~350-450 Persian words)
+        # so deep reasoning isn't prematurely truncated before emitting `</think>`.
+        item_max_tokens = max(max_new_tokens, 1024) if expect_think else min(max_new_tokens, 512)
 
         gen_kwargs: dict[str, Any] = {
-            "max_new_tokens": max_new_tokens,
+            "max_new_tokens": item_max_tokens,
             "repetition_penalty": repetition_penalty,
             "pad_token_id": tokenizer.pad_token_id,
             "eos_token_id": tokenizer.eos_token_id,
@@ -335,7 +343,7 @@ def main() -> None:
     )
     parser.add_argument("--output-dir", type=str, default="outputs/phase1-eval")
     parser.add_argument("--limit", type=int, default=None, help="Optional item cap for quick check.")
-    parser.add_argument("--max-new-tokens", type=int, default=512)
+    parser.add_argument("--max-new-tokens", type=int, default=1024)
     args = parser.parse_args()
 
     items = load_benchmark(args.benchmark)
