@@ -221,11 +221,13 @@ def evaluate_phase2_model_live(
     *,
     adapter_path: str | None = None,
     max_new_tokens: int = 512,
+    batch_size: int = 8,
     tool_temperature: float = 0.25,
     answer_temperature: float = 0.50,
     repetition_penalty: float = 1.08,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Run live Phase 2 tool-calling evaluation using native Qwen2.5 `tools` template."""
+    """Run live batched Phase 2 tool-calling evaluation using native Qwen2.5 `tools` template."""
+    import time
     import torch
     import transformers
     from transformers import AutoModelForCausalLM, AutoTokenizer
@@ -233,7 +235,10 @@ def evaluate_phase2_model_live(
     from aaip.training.loss_masking import ensure_qwen_pad_token
     from aaip.training.precision import resolve_precision_plan
 
+    t0 = time.monotonic()
     plan = resolve_precision_plan("auto")
+    effective_bs = max(1, batch_size if plan.device == "cuda" else 1)
+
     tokenizer = AutoTokenizer.from_pretrained(model_path_or_id, use_fast=True)
     ensure_qwen_pad_token(tokenizer)
     tokenizer.padding_side = "left"
@@ -245,6 +250,12 @@ def evaluate_phase2_model_live(
         if plan.has_native_bf16
         else (torch.float16 if plan.device == "cuda" else torch.float32)
     )
+    label = Path(model_path_or_id).name if Path(model_path_or_id).exists() else model_path_or_id
+    print(
+        f"[Eval Phase2] Loading {label} on {plan.device} ({eval_dtype}, batch_size={effective_bs})...",
+        flush=True,
+    )
+
     model = AutoModelForCausalLM.from_pretrained(
         model_path_or_id, **{dtype_kwarg: eval_dtype, "low_cpu_mem_usage": True}
     )
@@ -255,34 +266,57 @@ def evaluate_phase2_model_live(
 
     model.to(plan.device).eval()
     tools = get_aaip_tools()
-    scored: list[dict[str, Any]] = []
+    indexed = list(enumerate(benchmark_items))
+    groups = [
+        ("tool_call", [(i, it) for i, it in indexed if it.get("task_type") == "tool_call"]),
+        ("answer", [(i, it) for i, it in indexed if it.get("task_type") != "tool_call"]),
+    ]
 
-    for item in benchmark_items:
-        msgs = [{"role": "system", "content": PHASE2_EVAL_SYSTEM_PROMPT_FA}] + list(item["messages"])
-        prompt = tokenizer.apply_chat_template(
-            msgs,
-            tools=tools,
-            tokenize=False,
-            add_generation_prompt=True,
-        )
-        enc = tokenizer(prompt, return_tensors="pt").to(plan.device)
-        prompt_len = enc["input_ids"].shape[1]
+    scored_by_idx: dict[int, dict[str, Any]] = {}
+    done = 0
+    total = len(benchmark_items)
 
-        temp = tool_temperature if item.get("task_type") == "tool_call" else answer_temperature
-        with torch.no_grad():
-            out = model.generate(
-                **enc,
-                max_new_tokens=max_new_tokens,
-                do_sample=(temp > 0),
-                temperature=temp if temp > 0 else 1.0,
-                top_p=0.90,
-                top_k=20,
-                repetition_penalty=repetition_penalty,
-                pad_token_id=tokenizer.pad_token_id,
-                eos_token_id=tokenizer.eos_token_id,
+    for group_name, group_entries in groups:
+        if not group_entries:
+            continue
+        temp = tool_temperature if group_name == "tool_call" else answer_temperature
+        for start in range(0, len(group_entries), effective_bs):
+            batch = group_entries[start : start + effective_bs]
+            prompts = [
+                tokenizer.apply_chat_template(
+                    [{"role": "system", "content": PHASE2_EVAL_SYSTEM_PROMPT_FA}] + list(it["messages"]),
+                    tools=tools,
+                    tokenize=False,
+                    add_generation_prompt=True,
+                )
+                for _, it in batch
+            ]
+            enc = tokenizer(prompts, return_tensors="pt", padding=True).to(plan.device)
+            prompt_len = enc["input_ids"].shape[1]
+
+            with torch.no_grad():
+                out = model.generate(
+                    **enc,
+                    max_new_tokens=max_new_tokens,
+                    do_sample=(temp > 0),
+                    temperature=temp if temp > 0 else 1.0,
+                    top_p=0.90,
+                    top_k=20,
+                    repetition_penalty=repetition_penalty,
+                    pad_token_id=tokenizer.pad_token_id,
+                    eos_token_id=tokenizer.eos_token_id,
+                )
+            for row_pos, (orig_idx, item) in enumerate(batch):
+                reply = tokenizer.decode(out[row_pos][prompt_len:], skip_special_tokens=True)
+                scored_by_idx[orig_idx] = score_phase2_response(item, reply)
+
+            done += len(batch)
+            print(
+                f"[Eval Phase2] {label} | {group_name} | {done}/{total} done ({time.monotonic() - t0:.1f}s)",
+                flush=True,
             )
-        reply = tokenizer.decode(out[0][prompt_len:], skip_special_tokens=True)
-        scored.append(score_phase2_response(item, reply))
+
+    scored = [scored_by_idx[i] for i in range(total)]
 
     # Release VRAM cleanly before loading any second comparison model (prevents Colab T4 OOM)
     import gc
@@ -303,6 +337,7 @@ def main() -> None:
     parser.add_argument("--adapter-dir", type=str, default=None)
     parser.add_argument("--output-dir", type=str, default="outputs/phase2-eval")
     parser.add_argument("--limit", type=int, default=None)
+    parser.add_argument("--batch-size", type=int, default=8)
     args = parser.parse_args()
 
     items = load_phase2_benchmark(args.benchmark)
@@ -312,7 +347,9 @@ def main() -> None:
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    base_scored, base_summary = evaluate_phase2_model_live(args.base_model, items)
+    base_scored, base_summary = evaluate_phase2_model_live(
+        args.base_model, items, batch_size=args.batch_size
+    )
     (out_dir / "base_results.json").write_text(
         json.dumps({"summary": base_summary, "items": base_scored}, ensure_ascii=False, indent=2),
         encoding="utf-8",
@@ -324,6 +361,7 @@ def main() -> None:
             args.finetuned_model or args.base_model,
             items,
             adapter_path=args.adapter_dir,
+            batch_size=args.batch_size,
         )
         (out_dir / "finetuned_results.json").write_text(
             json.dumps({"summary": ft_summary, "items": ft_scored}, ensure_ascii=False, indent=2),

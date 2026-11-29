@@ -273,3 +273,22 @@ def test_evaluate_phase1_summarize_reports_tag_reason_counts() -> None:
     assert summary["tag_reason_counts"]["malformed_think_tags:['<think>']"] == 1
     assert summary["tag_reason_counts"]["no_think_block"] == 1
 
+
+def test_should_deep_think_does_not_trigger_on_compound_persian_greetings() -> None:
+    from aaip.inference.chat_engine import should_deep_think
+
+    # Compound greetings containing 'چطوره/چطوری' must stay direct (no false-positive thinking)
+    for greeting in (
+        "سلام! حالت چطوره؟",
+        "سلام خوبی؟",
+        "درود، چطوری؟",
+        "سلام، حالتون چطوره؟",
+        "ممنون، مرسی!",
+    ):
+        assert should_deep_think(greeting, mode="auto") is False, f"False positive on: {greeting}"
+
+    # Genuine analytical 'چطور' questions MUST still activate deep thinking
+    assert should_deep_think("چطور می‌توانیم خطای الگوریتم را کاهش دهیم؟", mode="auto") is True
+    assert should_deep_think("چرا حافظه GPU پر می‌شود؟", mode="auto") is True
+
+

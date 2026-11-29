@@ -40,16 +40,22 @@ _FORCE_DIRECT_DIRECTIVE_RE = re.compile(
 )
 
 # Simple greetings / short conversational acknowledgements that do NOT need deep thinking
+_GREETING_TOKEN = (
+    r"(?:سلام|درود|خوبی|خوبین|خوبید|حالت\s*چطوره|حالتون\s*چطوره|چطوری|چطورین|چه\s*خبر|"
+    r"ممنون|مرسی|متشکرم|خداحافظ|بای|صبح\s*بخیر|شب\s*بخیر|عصر\s*بخیر|"
+    r"hi|hello|hey|how\s+are\s+you|thanks|thank\s+you|ok|okay|باشه|چشم)"
+)
 _SIMPLE_GREETING_RE = re.compile(
-    r"^\s*(سلام|درود|خوبی|حالت چطوره|ممنون|مرسی|متشکرم|خداحافظ|بای|صبح بخیر|شب بخیر|hi|hello|thanks|ok|باشه)[!؟?.,،\s]*$",
+    rf"^\s*{_GREETING_TOKEN}(?:[!؟?.,،\s]+{_GREETING_TOKEN})*[!؟?.,،\s]*$",
     re.IGNORECASE,
 )
 
 # Analytical, reasoning, math, comparison, and counterexample cues in Persian & English
+# Note: exclude conversational "چطوره/چطوری/چطورین" (how are you) via negative lookahead.
 _ANALYTICAL_CUE_RE = re.compile(
-    r"(چرا|چگونه|چطور|تحلیل|مقایسه|مثال\s*نقض|اثبات|محاسبه|معادله|درصد|احتمال|منطق|"
+    r"(چرا|چگونه|چطور(?!ه|ی|ین|ید)|تحلیل|مقایسه|مثال\s*نقض|اثبات|محاسبه|معادله|درصد|احتمال|منطق|"
     r"مزایا|معایب|استدلال|گام[‌\s]?به[‌\s]?گام|فکر\s*کن|بررسی\s*کن|کدام\s*بهتر|"
-    r"why|how|compare|prove|calculate|counterexample|analyze|step by step)",
+    r"why|how(?!\s+are\s+you)|compare|prove|calculate|counterexample|analyze|step by step)",
     re.IGNORECASE,
 )
 
