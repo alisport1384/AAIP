@@ -25,6 +25,7 @@
 | [`docs/06-phase2-tool-calling-and-grounding-spec.md`](docs/06-phase2-tool-calling-and-grounding-spec.md) | راهنمای فنی فاز ۲: قرارداد ۴ ابزار هسته‌ای Qwen2.5، ماسک ضدتوهم `<tool_response>`، بسته طلایی ۳۶تایی، Replay ۳۰٪ و دابل‌چک دوره ۵ |
 | [`docs/07-phase3-deep-hybrid-rag-spec.md`](docs/07-phase3-deep-hybrid-rag-spec.md) | راهنمای فنی فاز ۳: موتور RAG عمیق فارسی (BM25+، BGE-M3، RRF، Reranker، MMR، Multi-Hop، گارد Prompt Injection) و دابل‌چک دوره ۶ |
 | [`docs/08-phase4-multi-engine-web-search-spec.md`](docs/08-phase4-multi-engine-web-search-spec.md) | راهنمای فنی فاز ۴: جستجوی چندموتوره موازی در وب (۶ موتور رسمی، RRF/اجماع، دفاع SSRF، استخراج تمیز فارسی) و دابل‌چک دوره ۷ |
+| [`docs/09-phase5-reconciler-and-calculator-spec.md`](docs/09-phase5-reconciler-and-calculator-spec.md) | راهنمای فنی فاز ۵: موتور تطبیق اطلاعات (RAG + وب + مدل)، ماشین‌حساب امن AST/SymPy، تقویم جلالی برکوفسکی و دابل‌چک دوره ۸ |
 | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | گزارش دقیق تمام دوره‌های فعالیت (سرچ ← تحلیل ← ساخت ← دابل‌چک با مثال نقض) |
 
 ---
@@ -55,6 +56,7 @@ AAIP/
 │   ├── 06-phase2-tool-calling-and-grounding-spec.md
 │   ├── 07-phase3-deep-hybrid-rag-spec.md
 │   ├── 08-phase4-multi-engine-web-search-spec.md
+│   ├── 09-phase5-reconciler-and-calculator-spec.md
 │   └── CHANGELOG.md
 ├── eval/
 │   ├── phase1_persian_thinking_benchmark.jsonl  # بنچمارک ۳۰تایی فارسی، تفکر عمیق و مثال نقض
@@ -72,7 +74,12 @@ AAIP/
 │       │   └── phase2_dataset_builder.py  # اعتبارسنجی مسیرهای ابزار و ترکیب ضدنشت Replay ۳۰٪
 │       ├── tools/
 │       │   ├── schemas.py                 # اسکیمای رسمی ۴ ابزار AAIP و اعتبارسنج سخت/منعطف
-│       │   └── parser.py                  # پارسر <tool_call> و کشف توهم <tool_response>
+│       │   ├── parser.py                  # پارسر <tool_call> و کشف توهم <tool_response>
+│       │   ├── jalali.py                  # تبدیل دقیق تقویم جلالی ↔ میلادی (برکوفسکی) و استخراج تاریخ
+│       │   ├── calculator.py              # ماشین‌حساب امن AST/SymPy (بدون eval/sympify، ضد DoS)
+│       │   └── dispatcher.py              # دیسپچر یکپارچه اجرای هر ۴ ابزار هسته‌ای AAIP
+│       ├── reconciler/
+│       │   └── engine.py                  # موتور تطبیق چندمنبعی (RAG + وب + مدل، تومان/ریال، بازه، تاریخ)
 │       ├── training/
 │       │   ├── precision.py               # تشخیص ایمن T4/P100 در برابر Ampere+ (bf16/fp16)
 │       │   ├── loss_masking.py            # ماسک دقیق Assistant-Only ChatML + ابزارها (تطابق رسمی Qwen2.5)
@@ -106,7 +113,8 @@ AAIP/
     ├── test_phase1_booster_and_chat_engine.py # تست‌های واحد و مثال‌های نقض گام ۱.۳
     ├── test_phase2_tools_and_grounding.py     # تست‌های واحد و مثال‌های نقض فاز ۲
     ├── test_phase3_deep_rag.py                # تست‌های واحد، مثال‌های نقض و تست واقعی فاز ۳
-    └── test_phase4_meta_search.py             # تست‌های واحد، ۲۲ سناریوی SSRF و موازی فاز ۴ (۷۳ تست کل)
+    ├── test_phase4_meta_search.py             # تست‌های واحد، ۲۲ سناریوی SSRF و موازی فاز ۴
+    └── test_phase5_reconciler_and_calculator.py # تست‌های RCE/DoS، تقویم جلالی، تطبیق و دیسپچر (۹۶ تست کل)
 ```
 
 ---
@@ -124,8 +132,8 @@ AAIP/
   - [ ] گام ۲.۵: اجرای آموزش مرحله دوم روی پایه `AAIP-v1` و ثبت نتایج مقایسه‌ای `v1` در برابر `v2`
 - [x] **فاز ۳ (تکمیل در دوره ۶ ✅):** موتور RAG عمیق فارسی (`BM25+`، `BGE-M3`، `RRF k=60`، `Reranker`، `MMR`، بازیابی چندمرحله‌ای `hops=1..3`، گارد Prompt Injection و CLI)
 - [x] **فاز ۴ (تکمیل در دوره ۷ ✅):** لایه جستجوی چندموتوره موازی در وب (۶ موتور رسمی، RRF/اجماع، دفاع SSRF، استخراج تمیز فارسی و CLI)
-- [ ] **فاز ۵:** موتور تطبیق اطلاعات (RAG + وب + دانش مدل) و ماشین‌حساب دقیق (Python/SymPy)
-- [ ] **فاز ۶:** اپلیکیشن کامل چت ادامه‌دار (Backend + رابط کاربری فارسی راست‌به‌چپ)
+- [x] **فاز ۵ (تکمیل در دوره ۸ ✅):** موتور تطبیق اطلاعات (`RAG + وب + مدل`)، ماشین‌حساب امن AST/SymPy، تقویم دقیق جلالی و دیسپچر یکپارچه ۴ ابزار
+- [ ] **فاز ۶:** اپلیکیشن کامل چت ادامه‌دار ۱۰۰٪ آنلاین (Backend + رابط کاربری فارسی راست‌به‌چپ)
 - [ ] **فاز ۷:** ارزیابی سرتاسری، تست استرس با مثال نقض و دیپلوی نهایی
 
 ---
@@ -133,7 +141,7 @@ AAIP/
 ## اجرای تست‌ها، گفتگوی پیوسته و RAG عمیق فارسی
 
 ```bash
-# اجرای کل مجموعه تست‌های واحد و مثال‌های نقض (۷۳ تست)
+# اجرای کل مجموعه تست‌های واحد و مثال‌های نقض (۹۶ تست)
 PYTHONPATH=src pytest -v
 
 # اجرای آزمایشی موتور گفتگوی پیوسته فارسی بدون نیاز به GPU
