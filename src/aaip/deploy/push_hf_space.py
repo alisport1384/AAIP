@@ -116,15 +116,15 @@ def deploy_to_hf_space(
     *,
     repo_root: str | Path = ".",
     token: str | None = None,
-    private: bool = False,
+    private: bool = True,
     dry_run: bool = False,
     upload_only: bool = False,
 ) -> dict[str, Any]:
-    """Stage, audit, and deploy AAIP to a Hugging Face Docker Space."""
+    """Stage, audit, and deploy AAIP to a Hugging Face Docker Space (private by default)."""
     with tempfile.TemporaryDirectory(prefix="aaip_hf_space_") as tmp_dir:
         bundle = stage_hf_space_bundle(repo_root, tmp_dir)
         if dry_run:
-            return {"status": "dry_run", "repo_id": repo_id, "bundle": bundle}
+            return {"status": "dry_run", "repo_id": repo_id, "private": private, "bundle": bundle}
 
         resolved_token = (
             token
@@ -158,6 +158,7 @@ def deploy_to_hf_space(
         return {
             "status": "deployed",
             "repo_id": repo_id,
+            "private": private,
             "space_url": f"https://huggingface.co/spaces/{repo_id}",
             "commit_url": getattr(commit_info, "commit_url", None),
             "bundle": bundle,
@@ -168,7 +169,20 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Stage & deploy AAIP to Hugging Face Docker Spaces.")
     parser.add_argument("--repo-id", required=True, help="Target HF Space repo, e.g. username/aaip-assistant")
     parser.add_argument("--repo-root", default=".", help="Path to AAIP repository root")
-    parser.add_argument("--private", action="store_true", help="Create Space as private")
+    vis_group = parser.add_mutually_exclusive_group()
+    vis_group.add_argument(
+        "--private",
+        dest="private",
+        action="store_true",
+        default=True,
+        help="Create Space as PRIVATE so only you can access it (default: True)",
+    )
+    vis_group.add_argument(
+        "--public",
+        dest="private",
+        action="store_false",
+        help="Create Space as PUBLIC",
+    )
     parser.add_argument("--upload-only", action="store_true", help="Skip create_repo (Space already exists)")
     parser.add_argument("--dry-run", action="store_true", help="Stage & audit bundle without uploading")
     args = parser.parse_args()

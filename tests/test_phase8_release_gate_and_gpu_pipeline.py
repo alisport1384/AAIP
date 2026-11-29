@@ -217,7 +217,8 @@ def test_train_sft_and_merge_export_signatures_support_phase2_chaining() -> None
     }.issubset(train_params)
 
     merge_params = set(inspect.signature(merge_and_export).parameters.keys())
-    assert {"stage", "model_name", "eval_report_md"}.issubset(merge_params)
+    assert {"stage", "model_name", "eval_report_md", "private"}.issubset(merge_params)
+    assert inspect.signature(merge_and_export).parameters["private"].default is True
 
 
 def test_phase1_and_phase2_gpu_notebooks_valid_with_2026_torchao_fix_and_zero_secrets() -> None:
@@ -240,6 +241,7 @@ def test_phase1_and_phase2_gpu_notebooks_valid_with_2026_torchao_fix_and_zero_se
         assert "aaip.training.merge_export" in joined
         assert "sys.path.insert(0" in joined
         assert "--max-new-tokens 1024" in joined
+        assert "HF_PRIVATE = True" in joined
 
     # Verify T4 Qwen2.5 151,936-vocab OOM guards in both YAML configs
     for cfg_name in ("phase1_persian_thinking.yaml", "phase2_tool_grounding.yaml"):

@@ -318,5 +318,19 @@
   3. افزودن وابستگی‌های وب‌اپ (`fastapi uvicorn pydantic httpx beautifulsoup4`) به سلول ۲ و پرش خودکار Drive (`FORCE_RETRAIN = False`) به سلول‌های ۵، ۶ و ۸.
 - **وضعیت دوره ۱۶:** ✅ ۱۲۳/۱۲۳ تست `pytest` و اسکن امنیتی پاس شد؛ آماده اجرای یک‌کلیکه گام ۲.۵ توسط کاربر.
 
+---
+
+## دوره ۱۷ — خصوصی‌سازی پیش‌فرض (`private=True`) تمامی انتشارهای Hugging Face (مدل‌ها، GGUF و Space)
+- **تاریخ:** ۲۰۲۶-۱۱-۲۹
+- **درخواست کاربر:** تمام انتشارها در Hugging Face (مدل `v1`، مدل `v2`، فایل‌های `GGUF` و `Space`) باید کاملاً خصوصی (`Private`) باشند تا هیچ‌کس جز خود کاربر دسترسی نداشته باشد.
+- **بررسی سیاست ۲۰۲۶ Hugging Face:** پلن رایگان HF شامل **۱۰۰ گیگابایت فضای ذخیره‌سازی کاملاً خصوصی (`Private`)** است و ساخت مخازن مدل، دیتاست و Space خصوصی پشتیبانی می‌شود.
+- **تغییرات اعمال‌شده:**
+  - `src/aaip/training/merge_export.py`: افزودن پارامتر `private: bool = True` و پرچم‌های CLI `--private` (پیش‌فرض) / `--public` و ارسال `private=private` به `HfApi.create_repo`.
+  - `src/aaip/deploy/push_hf_space.py`: تبدیل پیش‌فرض `deploy_to_hf_space(..., private=True)` و پرچم‌های CLI `--private` (پیش‌فرض) / `--public`.
+  - `notebooks/phase1_train_colab_kaggle.ipynb`، `notebooks/phase2_train_colab_kaggle.ipynb` (شامل آپلود خودکار GGUF به مخزن خصوصی) و `notebooks/phase7_full_pipeline_export_and_deploy_colab.ipynb`: تنظیم پیش‌فرض `HF_PRIVATE = True`.
+  - افزودن assertion رگرسیون در `tests/test_phase8_release_gate_and_gpu_pipeline.py` برای تضمین `private=True` پیش‌فرض.
+- **وضعیت دوره ۱۷:** ✅ ۱۲۳/۱۲۳ تست `pytest` و اسکن امنیتی پاس شد؛ پوش به `origin/main`.
+
+
 
 

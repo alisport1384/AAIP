@@ -82,6 +82,7 @@ def merge_and_export(
     eval_report_md: str | Path | None = None,
     verify_logits: bool = True,
     push_to_hub_repo: str | None = None,
+    private: bool = True,
 ) -> dict[str, Any]:
     """Merge LoRA adapter in fp32, verify weights, emit HF Model Card, and export bf16/fp16."""
     import copy
@@ -219,7 +220,7 @@ def merge_and_export(
             from huggingface_hub import HfApi
 
             api = HfApi(token=hf_token)
-            api.create_repo(repo_id=repo_id, exist_ok=True, repo_type="model")
+            api.create_repo(repo_id=repo_id, exist_ok=True, repo_type="model", private=private)
             api.upload_folder(
                 folder_path=str(export_dir),
                 repo_id=repo_id,
@@ -227,6 +228,7 @@ def merge_and_export(
                 commit_message=f"Upload AAIP {stage} merged {tag} model + Model Card",
             )
             exports_report[dtype_name]["hub_repo"] = repo_id
+            exports_report[dtype_name]["private"] = private
 
     report = {
         "base_model_id": base_model_id,
@@ -261,6 +263,20 @@ def main() -> None:
         default=None,
         help="Optional Hugging Face repo prefix (uses HF_TOKEN env var).",
     )
+    vis_group = parser.add_mutually_exclusive_group()
+    vis_group.add_argument(
+        "--private",
+        dest="private",
+        action="store_true",
+        default=True,
+        help="Create/upload Hugging Face model repo as PRIVATE (default: True).",
+    )
+    vis_group.add_argument(
+        "--public",
+        dest="private",
+        action="store_false",
+        help="Create/upload Hugging Face model repo as PUBLIC.",
+    )
     args = parser.parse_args()
 
     merge_and_export(
@@ -273,6 +289,7 @@ def main() -> None:
         eval_report_md=args.eval_report_md,
         verify_logits=not args.skip_logit_check,
         push_to_hub_repo=args.push_to_hub,
+        private=args.private,
     )
 
 
