@@ -4,9 +4,14 @@
 
 ---
 
-## اولویت فعلی پروژه
+## وضعیت فعلی پروژه (`v1.0.0` آماده استفاده و استقرار ۱۰۰٪ آنلاین)
 
-> **فاز ۱ (اولویت اول):** ارتقای چشمگیر **روان‌صحبت‌کردن و درک عمیق زبان فارسی** + **قابلیت تفکر عمیق (`<think>...</think>`)** + **حفظ تداوم گفتگوی چندنوبتی** از طریق فاین‌تیون LoRA آنلاین (بدون نیاز به سرور خصوصی) و خروجی نهایی در فرمت `bf16`/`fp16`.
+> **تمام فازهای طراحی، کدنویسی، RAG عمیق، جستجوی چندموتوره وب، تطبیق اطلاعات، ماشین‌حساب امن، وب‌اپلیکیشن فارسی RTL، پایپ‌لاین آموزش/تبدیل GGUF و بسته دیپلوی ۱۰۰٪ آنلاین تکمیل و با ۱۲۱ تست خودکار تأیید شده‌اند.**
+>
+> - 👉 **راهنمای فوق‌ساده (بدون دانش فنی):** [`docs/13-simple-step-by-step-guide-fa.md`](docs/13-simple-step-by-step-guide-fa.md)
+> - 🚀 **اجرای فوری وب‌اپ در Google Colab:** [Open Phase-6 Web App in Colab](https://colab.research.google.com/github/alisport1384/AAIP/blob/main/notebooks/phase6_launch_web_app_colab.ipynb)
+> - 🧠 **آموزش GPU مرحله ۱ (`AAIP-v1`):** [Open Phase-1 Training in Colab](https://colab.research.google.com/github/alisport1384/AAIP/blob/main/notebooks/phase1_train_colab_kaggle.ipynb)
+> - 🛠️ **آموزش GPU مرحله ۲ (`AAIP-v2` + `GGUF`):** [Open Phase-2 Training in Colab](https://colab.research.google.com/github/alisport1384/AAIP/blob/main/notebooks/phase2_train_colab_kaggle.ipynb)
 
 ---
 
@@ -29,6 +34,7 @@
 | [`docs/10-phase6-fullstack-web-app-spec.md`](docs/10-phase6-fullstack-web-app-spec.md) | راهنمای فنی فاز ۶: اپلیکیشن کامل ۱۰۰٪ آنلاین فارسی RTL (`FastAPI SSE`، آپلود امن RAG، کشوی تفکر، HF Spaces / Colab) و دابل‌چک دوره ۹ |
 | [`docs/11-phase7-e2e-stress-and-release-report.md`](docs/11-phase7-e2e-stress-and-release-report.md) | گزارش نهایی فاز ۷ (`v1.0.0`): نتایج ۷ گیت سرتاسری، تست استرس ۱۰ نوبتی، کش TTL، پایپ‌لاین GGUF و بسته دیپلوی ۱۰۰٪ آنلاین |
 | [`docs/12-gpu-training-release-runbook-v1-v2.md`](docs/12-gpu-training-release-runbook-v1-v2.md) | راهنمای عملیاتی گام‌های ۱.۴ و ۲.۵: اجرای Colab/Kaggle (`v1` ← `v2` ← `GGUF`)، گیت خودکار انتشار، Model Card و اتصال به وب‌اپ |
+| [`docs/13-simple-step-by-step-guide-fa.md`](docs/13-simple-step-by-step-guide-fa.md) | **راهنمای فوق‌ساده مرحله‌به‌مرحله به فارسی روان** (با لینک‌های مستقیم یک‌کلیکه Colab و آموزش ساخت توکن HF در ۴ کلیک) |
 | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | گزارش دقیق تمام دوره‌های فعالیت (سرچ ← تحلیل ← ساخت ← دابل‌چک با مثال نقض) |
 
 ---
@@ -69,6 +75,7 @@ AAIP/
 │   ├── 10-phase6-fullstack-web-app-spec.md
 │   ├── 11-phase7-e2e-stress-and-release-report.md
 │   ├── 12-gpu-training-release-runbook-v1-v2.md
+│   ├── 13-simple-step-by-step-guide-fa.md
 │   └── CHANGELOG.md
 ├── eval/
 │   ├── phase1_persian_thinking_benchmark.jsonl  # بنچمارک ۳۰تایی فارسی، تفکر عمیق و مثال نقض
@@ -173,7 +180,7 @@ AAIP/
 ## اجرای تست‌ها، وب‌اپلیکیشن فارسی، ارزیابی سرتاسری و استقرار
 
 ```bash
-# اجرای کل مجموعه تست‌های واحد و مثال‌های نقض (۱۱۴ تست)
+# اجرای کل مجموعه تست‌های واحد و مثال‌های نقض (۱۲۱ تست)
 PYTHONPATH=src pytest -v
 
 # اجرای ۷ گیت ارزیابی سرتاسری و تست استرس ۱۰ نوبتی فاز ۷ (تولید گزارش آماده انتشار)

@@ -246,4 +246,16 @@
   4. آزادسازی خودکار VRAM در `evaluate_phase1.py` و `evaluate_phase2.py` جهت جلوگیری از OOM در T4 هنگام مقایسه متوالی دو مدل.
   5. افزودن رفع تداخل `torchao` و گیت انتشار به `notebooks/phase1_train_colab_kaggle.ipynb` + ساخت نوت‌بوک جدید ۹سلولی `notebooks/phase2_train_colab_kaggle.ipynb` + راهنمای عملیاتی `docs/12-gpu-training-release-runbook-v1-v2.md`.
 - **دابل‌چک با مثال نقض:** ۷ تست جدید در `tests/test_phase8_release_gate_and_gpu_pipeline.py` (از جمله عنوان دارای کاراکترهای مخرب YAML، رد نشت انگلیسی در `<think>`، رد فراموشی فاجعه‌بار `<94%` در فاز ۲، رد یک توهم `<tool_response>`، کد خروج CLI با `--strict` و ممیزی هر دو نوت‌بوک GPU) — مجموع کل: **۱۲۱ تست**.
-- **وضعیت دوره ۱۱:** ✅ ۱۲۱ از ۱۲۱ تست `pytest`، کامپایل کامل و اسکن امنیتی پاس شد؛ آماده پوش به `origin/main` (اجرای فیزیکی آموزش GPU به دلیل نداشتن GPU و محدودیت `1.9 GiB RAM` سندباکس، آماده یک‌کلیک روی Colab/Kaggle T4 است).
+- **وضعیت دوره ۱۱:** ✅ ۱۲۱ از ۱۲۱ تست `pytest`، کامپایل کامل و اسکن امنیتی پاس شد؛ پوش به `origin/main` با کامیت `e88a21b`.
+
+---
+
+## دوره ۱۲ — ممیزی و تکمیل یکپارچه تمام اسناد و تدوین راهنمای فوق‌ساده مرحله‌به‌مرحله فارسی (`docs/13`)
+- **تاریخ:** ۲۰۲۶-۱۱-۲۹
+- **ممیزی انجام‌شده:**
+  - بررسی سراسری `README.md`، `docs/02-master-roadmap.md`، `deploy/huggingface_space_README.md` و تمام اسناد `docs/00` تا `docs/12` برای حذف شمارنده‌های قدیمی (۱۱۴ ← ۱۲۱ تست) و هم‌ترازی وضعیت `v1.0.0`.
+- **تغییرات و فایل‌های ساخته‌شده:**
+  - ساخت راهنمای فوق‌ساده و غیرفنی فارسی `docs/13-simple-step-by-step-guide-fa.md` شامل لینک‌های مستقیم یک‌کلیکه `Open in Colab` برای هر سه مسیر (اجرای فوری وب‌اپ، آموزش `AAIP-v1` و آموزش `AAIP-v2` + `GGUF`) و آموزش ۴کلیکی ساخت توکن `Write` هاگینگ‌فیس.
+  - به‌روزرسانی `README.md` با لینک‌های مستقیم Colab و شمارش دقیق ۱۲۱ تست، به‌روزرسانی `docs/02-master-roadmap.md` و `deploy/huggingface_space_README.md` (افزودن راهنمای اتصال `GGUF`/`huggingface` و ابزار تک‌دستوری `push_hf_space`).
+- **دابل‌چک با مثال نقض:** اجرای مجدد `pytest` (۱۲۱/۱۲۱)، `push_hf_space --dry-run` (تأیید سالم‌بودن YAML در `deploy/huggingface_space_README.md` و گنجاندن `docs/13`) و اسکن ضدنشت امنیتی (`SECURITY_SCAN_OK`).
+- **وضعیت دوره ۱۲:** ✅ تأیید و پوش به `origin/main`.
