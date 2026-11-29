@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="fa" dir="rtl" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AAIP — دستیار هوش مصنوعی فارسی با تفکر عمیق، RAG و جستجوی وب</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Right Sidebar (RTL Primary Navigation + RAG Workspace) -->
+    <aside class="sidebar" id="sidebar" aria-label="مدیریت گفتگوها و پایگاه دانش">
+      <div class="sidebar-header">
+        <div class="brand">
+          <div class="brand-logo" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 2a4 4 0 0 1 4 4v1a3 3 0 0 1 3 3v2a3 3 0 0 1-2 2.83V17a3 3 0 0 1-3 3h-4a3 3 0 0 1-3-3v-2.17A3 3 0 0 1 5 12v-2a3 3 0 0 1 3-3V6a4 4 0 0 1 4-4Z"/>
+              <path d="M9 11h.01M15 11h.01M9.5 15a3.5 3.5 0 0 0 5 0"/>
+            </svg>
+          </div>
+          <div class="brand-text">
+            <h1>AAIP</h1>
+            <span class="brand-sub" id="backendModeBadge">در حال اتصال…</span>
+          </div>
+        </div>
+        <button class="icon-btn mobile-only" id="closeSidebarBtn" title="بستن منو" aria-label="بستن منو">✕</button>
+      </div>
+
+      <button class="btn-primary new-chat-btn" id="newChatBtn">
+        <span>＋</span>
+        <span>گفتگوی جدید</span>
+      </button>
+
+      <!-- Sidebar Tabs: Chats vs RAG Documents -->
+      <div class="sidebar-tabs" role="tablist">
+        <button class="tab-btn active" data-tab="chats" role="tab" aria-selected="true">گفتگوها</button>
+        <button class="tab-btn" data-tab="rag" role="tab" aria-selected="false">
+          اسناد RAG
+          <span class="badge-count" id="ragDocCountBadge">۰</span>
+        </button>
+      </div>
+
+      <!-- Chats Panel -->
+      <section class="sidebar-panel active" id="panelChats" aria-label="لیست گفتگوها">
+        <div class="session-list" id="sessionList">
+          <div class="empty-hint">هنوز گفتگویی ثبت نشده است.</div>
+        </div>
+      </section>
+
+      <!-- RAG Documents Panel -->
+      <section class="sidebar-panel" id="panelRag" aria-label="مدیریت اسناد RAG">
+        <div class="rag-upload-zone" id="ragDropZone">
+          <input type="file" id="ragFileInput" accept=".md,.markdown,.txt,.json,.jsonl,.pdf,.docx" hidden />
+          <div class="upload-icon">📄</div>
+          <div class="upload-title">فایل را بکشید و رها کنید</div>
+          <div class="upload-sub">MD, TXT, PDF, DOCX, JSON, JSONL (حداکثر ۱۰ مگابایت)</div>
+          <div class="upload-actions">
+            <button type="button" class="btn-secondary btn-sm" id="pickFileBtn">انتخاب فایل</button>
+            <button type="button" class="btn-ghost btn-sm" id="openPasteModalBtn">افزودن متن مستقیم</button>
+          </div>
+        </div>
+
+        <div class="rag-stats-bar" id="ragStatsBar">
+          <span>اسناد: <strong id="statDocs">۰</strong></span>
+          <span>قطعات: <strong id="statChunks">۰</strong></span>
+        </div>
+
+        <div class="rag-doc-list" id="ragDocList">
+          <div class="empty-hint">سندی در پایگاه دانش بارگذاری نشده است.</div>
+        </div>
+      </section>
+
+      <div class="sidebar-footer">
+        <button class="btn-ghost btn-sm" id="themeToggleBtn" title="تغییر پوسته روشن/تاریک">
+          <span id="themeIcon">☀️</span>
+          <span id="themeLabel">پوسته روشن</span>
+        </button>
+        <span class="version-tag" dir="ltr">v0.6 · 100% Online</span>
+      </div>
+    </aside>
+
+    <!-- Mobile Backdrop -->
+    <div class="sidebar-backdrop" id="sidebarBackdrop"></div>
+
+    <!-- Main Chat Workspace -->
+    <main class="main-area">
+      <!-- Top Control Bar with 5 Feature Toggles -->
+      <header class="topbar">
+        <div class="topbar-right">
+          <button class="icon-btn mobile-only" id="openSidebarBtn" title="باز کردن منو" aria-label="باز کردن منو">☰</button>
+          <div class="chat-title-wrap">
+            <h2 id="activeSessionTitle">گفتگوی جدید AAIP</h2>
+            <div class="memory-meta" id="memoryMeta" title="وضعیت پنجره کانتکست چندنوبتی">
+              <span class="dot-online"></span>
+              <span id="memoryStatusText">حافظه چندنوبتی آماده</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="tool-toggles" role="group" aria-label="تنظیمات ابزارهای هوشمند">
+          <label class="toggle-chip" title="نمایش فرآیند تفکر عمیق قبل از پاسخ نهایی">
+            <input type="checkbox" id="toggleThinking" checked />
+            <span class="chip-body">🧠 تفکر عمیق</span>
+          </label>
+
+          <label class="toggle-chip" title="جستجوی ترکیبی چندگامی در اسناد بارگذاری‌شده">
+            <input type="checkbox" id="toggleRag" checked />
+            <span class="chip-body">📚 جستجوی RAG</span>
+          </label>
+
+          <select class="hops-select" id="ragHopsSelect" title="تعداد گام‌های جستجوی عمیق RAG" aria-label="گام‌های RAG">
+            <option value="1">۱ گام</option>
+            <option value="2" selected>۲ گام</option>
+            <option value="3">۳ گام</option>
+          </select>
+
+          <label class="toggle-chip" title="جستجوی موازی در چند موتور جستجوی وب">
+            <input type="checkbox" id="toggleWeb" checked />
+            <span class="chip-body">🌐 جستجوی وب</span>
+          </label>
+
+          <label class="toggle-chip" title="تطبیق خودکار و کشف تناقض بین RAG و وب">
+            <input type="checkbox" id="toggleReconcile" checked />
+            <span class="chip-body">⚖️ تطبیق اطلاعات</span>
+          </label>
+
+          <label class="toggle-chip" title="سندباکس امن محاسبات ریاضی، معادلات و تقویم جلالی">
+            <input type="checkbox" id="toggleCalc" checked />
+            <span class="chip-body">🧮 ماشین‌حساب</span>
+          </label>
+        </div>
+      </header>
+
+      <!-- Continuous Conversation Feed -->
+      <section class="chat-feed" id="chatFeed" aria-live="polite">
+        <div class="welcome-card" id="welcomeCard">
+          <div class="welcome-badge">دستیار هوشمند فارسی · فاز ۶ · ۱۰۰٪ آنلاین</div>
+          <h3>به <span class="accent-text">AAIP</span> خوش آمدید</h3>
+          <p>
+            پنجره گفتگوی پیوسته فارسی با <strong>تفکر عمیق شفاف</strong>،
+            <strong>جستجوی عمیق RAG فارسی</strong>،
+            <strong>جستجوی چندموتوره وب</strong>،
+            <strong>موتور تطبیق تناقض‌ها</strong> و
+            <strong>ماشین‌حساب امن AST/SymPy + تقویم جلالی</strong>.
+          </p>
+
+          <div class="starter-grid">
+            <button type="button" class="starter-btn" data-prompt="حاصل ۴۳٬۰۰۰٬۰۰۰ تومان با ۱۰ درصد مالیات ارزش افزوده چقدر می‌شود؟">
+              <span class="starter-icon">🧮</span>
+              <strong>محاسبه دقیق مالی</strong>
+              <span>۴۳ میلیون تومان با ۱۰٪ مالیات ارزش افزوده</span>
+            </button>
+
+            <button type="button" class="starter-btn" data-prompt="تبدیل تاریخ ۱۴۰۴/۰۱/۰۱ به میلادی چه تاریخی است؟">
+              <span class="starter-icon">📅</span>
+              <strong>تقویم نجومی جلالی</strong>
+              <span>تبدیل دقیق نوروز ۱۴۰۴ به میلادی</span>
+            </button>
+
+            <button type="button" class="starter-btn" data-prompt="سند داخلی می‌گوید نرخ مالیات ارزش افزوده در سال ۱۴۰۱ برابر ۹ درصد است اما منبع وب در سال ۱۴۰۴ می‌گوید ۱۰ درصد شده است. لطفاً تطبیق بده.">
+              <span class="starter-icon">⚖️</span>
+              <strong>تطبیق تناقض منابع</strong>
+              <span>مقایسه سند قدیمی ۱۴۰۱ با منبع به‌روز ۱۴۰۴</span>
+            </button>
+
+            <button type="button" class="starter-btn" data-prompt="معماری RAG عمیق فارسی در پروژه AAIP چگونه کار می‌کند و چه مراحلی دارد؟">
+              <span class="starter-icon">📚</span>
+              <strong>جستجو در اسناد RAG و وب</strong>
+              <span>پاسخ مستند با ارجاع [RAG] و [WEB]</span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Bottom Composer -->
+      <footer class="composer-wrap">
+        <div class="composer-shortcuts">
+          <button type="button" class="shortcut-pill" id="insertThinkCmd" title="اجبار حالت تفکر عمیق در این پیام">/فکر</button>
+          <button type="button" class="shortcut-pill" id="insertDirectCmd" title="پاسخ سریع بدون تفکر طولانی در این پیام">/مستقیم</button>
+          <span class="shortcut-hint">Enter برای ارسال · Shift+Enter برای خط جدید</span>
+        </div>
+
+        <form class="composer-box" id="composerForm">
+          <textarea
+            id="messageInput"
+            rows="1"
+            placeholder="پیام، سوال تحلیلی، محاسبه ریاضی یا درخواست بررسی اسناد را بنویسید…"
+            aria-label="متن پیام شما"
+          ></textarea>
+          <button type="button" class="btn-danger stop-btn hidden" id="stopBtn" title="توقف استریم پاسخ">
+            ■ توقف
+          </button>
+          <button type="submit" class="btn-primary send-btn" id="sendBtn" title="ارسال پیام">
+            ارسال ↵
+          </button>
+        </form>
+      </footer>
+    </main>
+  </div>
+
+  <!-- Modal: Add Direct Text to RAG (100% Online / Mobile-Friendly) -->
+  <div class="modal-overlay hidden" id="pasteModal" role="dialog" aria-modal="true" aria-labelledby="pasteModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h3 id="pasteModalTitle">افزودن متن مستقیم به پایگاه دانش RAG</h3>
+        <button type="button" class="icon-btn" id="closePasteModalBtn" aria-label="بستن">✕</button>
+      </div>
+      <form id="pasteRagForm">
+        <label class="field-label" for="pasteDocTitle">عنوان سند</label>
+        <input type="text" id="pasteDocTitle" class="text-input" placeholder="مثلاً: آیین‌نامه مالی ۱۴۰۳" required maxlength="120" />
+
+        <label class="field-label" for="pasteDocBody">متن فارسی یا Markdown سند</label>
+        <textarea id="pasteDocBody" class="text-area" rows="8" placeholder="متن سند، قوانین، گزارش یا یادداشت‌های خود را اینجا قرار دهید…" required></textarea>
+
+        <div class="modal-actions">
+          <button type="button" class="btn-ghost" id="cancelPasteBtn">انصراف</button>
+          <button type="submit" class="btn-primary" id="submitPasteBtn">نمایه‌سازی در RAG</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="toast hidden" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -26,6 +26,7 @@
 | [`docs/07-phase3-deep-hybrid-rag-spec.md`](docs/07-phase3-deep-hybrid-rag-spec.md) | راهنمای فنی فاز ۳: موتور RAG عمیق فارسی (BM25+، BGE-M3، RRF، Reranker، MMR، Multi-Hop، گارد Prompt Injection) و دابل‌چک دوره ۶ |
 | [`docs/08-phase4-multi-engine-web-search-spec.md`](docs/08-phase4-multi-engine-web-search-spec.md) | راهنمای فنی فاز ۴: جستجوی چندموتوره موازی در وب (۶ موتور رسمی، RRF/اجماع، دفاع SSRF، استخراج تمیز فارسی) و دابل‌چک دوره ۷ |
 | [`docs/09-phase5-reconciler-and-calculator-spec.md`](docs/09-phase5-reconciler-and-calculator-spec.md) | راهنمای فنی فاز ۵: موتور تطبیق اطلاعات (RAG + وب + مدل)، ماشین‌حساب امن AST/SymPy، تقویم جلالی برکوفسکی و دابل‌چک دوره ۸ |
+| [`docs/10-phase6-fullstack-web-app-spec.md`](docs/10-phase6-fullstack-web-app-spec.md) | راهنمای فنی فاز ۶: اپلیکیشن کامل ۱۰۰٪ آنلاین فارسی RTL (`FastAPI SSE`، آپلود امن RAG، کشوی تفکر، HF Spaces / Colab) و دابل‌چک دوره ۹ |
 | [`docs/CHANGELOG.md`](docs/CHANGELOG.md) | گزارش دقیق تمام دوره‌های فعالیت (سرچ ← تحلیل ← ساخت ← دابل‌چک با مثال نقض) |
 
 ---
@@ -37,6 +38,10 @@ AAIP/
 ├── README.md
 ├── pyproject.toml
 ├── requirements.txt
+├── requirements-app.txt                   # وابستگی‌های سبک اجرای ۱۰۰٪ آنلاین وب‌اپ فاز ۶
+├── Dockerfile                             # داکرفایل استاندارد Hugging Face Spaces (UID 1000، پورت 7860)
+├── deploy/
+│   └── huggingface_space_README.md        # هدر YAML و راهنمای استقرار مرورگری روی Hugging Face Spaces
 ├── .gitignore
 ├── .env.example
 ├── configs/
@@ -57,12 +62,14 @@ AAIP/
 │   ├── 07-phase3-deep-hybrid-rag-spec.md
 │   ├── 08-phase4-multi-engine-web-search-spec.md
 │   ├── 09-phase5-reconciler-and-calculator-spec.md
+│   ├── 10-phase6-fullstack-web-app-spec.md
 │   └── CHANGELOG.md
 ├── eval/
 │   ├── phase1_persian_thinking_benchmark.jsonl  # بنچمارک ۳۰تایی فارسی، تفکر عمیق و مثال نقض
 │   └── phase2_tool_grounding_benchmark.jsonl    # بنچمارک ۲۴تایی ابزارها، RAG Grounding، تطبیق و امتناع
 ├── notebooks/
-│   └── phase1_train_colab_kaggle.ipynb    # نوت‌بوک یک‌کلیکه آموزش آنلاین روی Colab / Kaggle
+│   ├── phase1_train_colab_kaggle.ipynb    # نوت‌بوک یک‌کلیکه آموزش آنلاین روی Colab / Kaggle
+│   └── phase6_launch_web_app_colab.ipynb  # نوت‌بوک یک‌کلیکه اجرای وب‌اپ فارسی AAIP روی Colab با لینک HTTPS
 ├── src/
 │   └── aaip/
 │       ├── __init__.py
@@ -104,6 +111,12 @@ AAIP/
 │       │   ├── adapters.py                # ۶ آداپتور رسمی (Wikipedia/DDG/SearXNG/Brave/Google/Bing)
 │       │   ├── meta_search.py             # جستجوی موازی Async، RRF/اجماع و خروجی قرارداد web_search
 │       │   └── web_cli.py                 # خط فرمان جستجوی چندموتوره در وب
+│       ├── app/
+│       │   ├── rag_manager.py             # مدیریت امن آپلود، متن مستقیم، حذف اتمی و بازسازی نمایه RAG
+│       │   ├── orchestrator.py            # ارکستراتور ناهمگام SSE (حالت ابری بدون GPU + مدل ابری + HF)
+│       │   ├── server.py                  # سرور FastAPI + استریم SSE + اندپوینت‌های گفتگو و RAG
+│       │   ├── __main__.py                # اجراکننده CLI (`python -m aaip.app`)
+│       │   └── static/                    # رابط کاربری فارسی راست‌به‌چپ (index.html, styles.css, app.js)
 │       └── eval/
 │           ├── evaluate_phase1.py         # ارزیابی مقایسه‌ای فاز ۱ (+ خلوص <think>)
 │           └── evaluate_phase2.py         # ارزیابی مقایسه‌ای فاز ۲ (ابزارها، ارجاع، تطبیق، امتناع)
@@ -114,7 +127,8 @@ AAIP/
     ├── test_phase2_tools_and_grounding.py     # تست‌های واحد و مثال‌های نقض فاز ۲
     ├── test_phase3_deep_rag.py                # تست‌های واحد، مثال‌های نقض و تست واقعی فاز ۳
     ├── test_phase4_meta_search.py             # تست‌های واحد، ۲۲ سناریوی SSRF و موازی فاز ۴
-    └── test_phase5_reconciler_and_calculator.py # تست‌های RCE/DoS، تقویم جلالی، تطبیق و دیسپچر (۹۶ تست کل)
+    ├── test_phase5_reconciler_and_calculator.py # تست‌های RCE/DoS، تقویم جلالی، تطبیق و دیسپچر
+    └── test_phase6_web_app.py                 # تست‌های SSE، امنیت آپلود، چت پیوسته و حلقه ابزار (۱۰۷ تست کل)
 ```
 
 ---
@@ -133,16 +147,19 @@ AAIP/
 - [x] **فاز ۳ (تکمیل در دوره ۶ ✅):** موتور RAG عمیق فارسی (`BM25+`، `BGE-M3`، `RRF k=60`، `Reranker`، `MMR`، بازیابی چندمرحله‌ای `hops=1..3`، گارد Prompt Injection و CLI)
 - [x] **فاز ۴ (تکمیل در دوره ۷ ✅):** لایه جستجوی چندموتوره موازی در وب (۶ موتور رسمی، RRF/اجماع، دفاع SSRF، استخراج تمیز فارسی و CLI)
 - [x] **فاز ۵ (تکمیل در دوره ۸ ✅):** موتور تطبیق اطلاعات (`RAG + وب + مدل`)، ماشین‌حساب امن AST/SymPy، تقویم دقیق جلالی و دیسپچر یکپارچه ۴ ابزار
-- [ ] **فاز ۶:** اپلیکیشن کامل چت ادامه‌دار ۱۰۰٪ آنلاین (Backend + رابط کاربری فارسی راست‌به‌چپ)
+- [x] **فاز ۶ (تکمیل در دوره ۹ ✅):** اپلیکیشن کامل چت ادامه‌دار ۱۰۰٪ آنلاین (`FastAPI SSE` + رابط کاربری فارسی RTL + مدیریت امن اسناد RAG + `Dockerfile` / HF Spaces / Colab)
 - [ ] **فاز ۷:** ارزیابی سرتاسری، تست استرس با مثال نقض و دیپلوی نهایی
 
 ---
 
-## اجرای تست‌ها، گفتگوی پیوسته و RAG عمیق فارسی
+## اجرای تست‌ها، وب‌اپلیکیشن فارسی و ابزارها
 
 ```bash
-# اجرای کل مجموعه تست‌های واحد و مثال‌های نقض (۹۶ تست)
+# اجرای کل مجموعه تست‌های واحد و مثال‌های نقض (۱۰۷ تست)
 PYTHONPATH=src pytest -v
+
+# اجرای اپلیکیشن کامل وب فارسی RTL روی پورت 7860 (با پیش‌بارگذاری اسناد پروژه در RAG)
+PYTHONPATH=src AAIP_PRELOAD_DOCS=docs python3 -m aaip.app --host 0.0.0.0 --port 7860
 
 # اجرای آزمایشی موتور گفتگوی پیوسته فارسی بدون نیاز به GPU
 PYTHONPATH=src python3 -m aaip.inference.chat_cli --demo

@@ -185,4 +185,26 @@
   3. **باگ ۳ (`calculator.py`):** وجود کلید متغیر هدف درون `variables` در `solve(a*x - 12, x)` متغیر مجهول `x` را جایگزین می‌کرد ← حذف متغیر هدف از `filtered_vars` در `solve`/`diff`/`integrate`.
   4. **باگ ۴ (`calculator.py`):** افزودن `pstdev` و `pvariance` (جامعه) در کنار `stdev` و `variance` (نمونه).
   5. **باگ ۵ (`reconciler/engine.py`):** گسترش `_TRANSITION_RE` برای حذف عدد منسوخ در عبارت‌های دارای ضریب/واحد (مثل «از ۱۰ میلیون تومان به ۱۲ میلیون تومان»).
-- **وضعیت دوره ۸:** ✅ ۹۶ از ۹۶ تست `pytest`، کامپایل کامل و اسکن امنیتی پاس شد؛ آماده پوش به `origin/main` و ورود به **فاز ۶ (اپلیکیشن کامل ۱۰۰٪ آنلاین فارسی RTL با FastAPI SSE و رابط چت ادامه‌دار)** در دوره بعد.
+- **وضعیت دوره ۸:** ✅ ۹۶ از ۹۶ تست `pytest`، کامپایل کامل و اسکن امنیتی پاس شد؛ پوش به `origin/main` (کامیت `6e38408`).
+
+---
+
+## دوره ۹ — فاز ۶: اپلیکیشن کامل ۱۰۰٪ آنلاین فارسی RTL (FastAPI SSE + رابط چت ادامه‌دار + HF Spaces / Colab)
+- **تاریخ:** ۲۰۲۶-۱۱-۲۹
+- **سرچ وب انجام‌شده:**
+  - بررسی بهترین شیوه‌های ۲۰۲۵–۲۰۲۶ استریم `FastAPI` + `SSE` (`hinterbuild.com`، `devopsboys.com`، `jangwook.net`، `app-lab.ai`، `khimananda.com`): الزام `X-Accel-Buffering: no`، نگه‌داشتن `asyncio.Semaphore` درون AsyncGenerator، استفاده از `fetch + ReadableStream` در کلاینت POST و مدیریت `CancelledError`.
+  - بررسی امنیت آپلود فایل در FastAPI (`oneuptime.com`، `skylos.dev`، `blog.filestack.com`): محدودیت حجم حین خواندن تکه‌تکه، حذف Path Traversal (POSIX/Windows) و کنترل Magic Bytes.
+  - بررسی استقرار ۱۰۰٪ آنلاین روی Hugging Face Docker Spaces (`huggingface.co/docs`، `tds.s-anand.net`، `discuss.huggingface.co`): `sdk: docker`، `app_port: 7860`، کاربر `UID 1000`، بایند روی `0.0.0.0` و پاسخ `200` روی `/`.
+- **تغییرات و فایل‌های ساخته‌شده:**
+  - `src/aaip/app/{__init__,rag_manager,orchestrator,server,__main__}.py`
+  - `src/aaip/app/static/{index.html,styles.css,app.js}` (رابط کاربری فارسی RTL ضد-XSS با کشوی تفکر عمیق، ۵ کلید کنترلی، مدیریت اسناد RAG، مودال افزودن متن مستقیم و کارت‌های استناد/تطبیق/ماشین‌حساب)
+  - `Dockerfile`، `requirements-app.txt`، `deploy/huggingface_space_README.md` و `notebooks/phase6_launch_web_app_colab.ipynb`
+  - `tests/test_phase6_web_app.py` (مجموع کل تست‌ها: ۱۰۷ تست)
+  - `docs/10-phase6-fullstack-web-app-spec.md` + به‌روزرسانی `docs/02-master-roadmap.md`، `README.md`، `requirements.txt` و `docs/CHANGELOG.md`
+- **دابل‌چک با مثال نقض (۵ باگ واقعی کشف و اصلاح شد):**
+  1. **باگ ۱ (`orchestrator.py`):** ایمپورت اشتباه `AAIP_TOOL_SCHEMAS` به‌جای `AAIP_TOOLS_OPENAI_SPEC` ← اصلاح شد.
+  2. **باگ ۲ (`orchestrator.py`):** ارسال `rag_evidence`/`web_evidence` به‌صورت `str` به‌جای `list[str]` به `reconcile_facts` ← اصلاح و تأیید با تست زنده SSE.
+  3. **باگ ۳ (`orchestrator.py`):** افزودن گارد منع اجرای ابزار غیرفعال (`tool_disabled_by_user`) و پاسخ Fallback هنگام رسیدن به `MAX_TOOL_ROUNDS` در حلقه‌های LLM (`openai_compatible` و `huggingface`).
+  4. **باگ ۴ (`orchestrator.py` و `app.js`):** فعال‌سازی خودکار کشوی تفکر در حالت `auto` هنگام اجرای ابزارها + Nonce یکتا در رندرر بلوک کد و پارس `\r?\n\r?\n` در استریم SSE.
+  5. **باگ ۵ (`orchestrator.py` و `index.html`):** دقت شمارش «نوبت قبلی» در خلاصه مکالمه و هم‌راستایی کامل هر ۴ پرامپت نمونه UI.
+- **وضعیت دوره ۹:** ✅ ۱۰۷ از ۱۰۷ تست `pytest`، ممیزی Node.js JS/XSS، اجرای زنده سرور `uvicorn 0.0.0.0:7860` (پاسخ زنده ۷۲ فریم SSE روی ۱۱ سند فارسی پیش‌بارگذاری‌شده)، کامپایل کامل و اسکن امنیتی پاس شد؛ آماده پوش به `origin/main` و ورود به **فاز ۷ (ارزیابی سرتاسری، تست استرس با مثال نقض و دیپلوی نهایی)**.
