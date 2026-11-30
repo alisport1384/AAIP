@@ -399,6 +399,21 @@
   - افزودن انتخابگر حالت موتور (`چت کلاسیک` / `حلقه معرفتی ۱۵ گامه` / `نقادی خصمانه DoRA` / `کشف دوقلو ۶ گامه`)، تب اختصاصی **مخزن کشف ۳۲ بیتی** و دکمه اجرای زنده **تست گیت فاز ۹**.
 - **دابل‌چک با مثال نقض:** کشف و رفع باگ پارس چند بلوک `<tool_response>` هم‌زمان در اجرای موازی `kb_query + bash`؛ **۱۴۸ از ۱۴۸ تست `pytest`** + `node --check` + `compileall` پاس و پوش شد.
 
+---
+
+## دوره ۲۳ — تکمیل حلقه نهایی Ultimate End-to-End: ارزیاب خودکار Golden-250، گسترش ۱۶ جفت DPO، لانچر ۳۲-بیت، همگام‌سازی باندل خصوصی HF Space و راه‌اندازی زنده `v2.0.0`
+- **تاریخ:** ۲۰۲۶-۱۱-۳۰
+- **ارزیاب خودکار بنچمارک Golden-250 و گیت انتشار (`src/aaip/eval/golden_250_runner.py`):**
+  - پیاده‌سازی ارزیاب کامل ۵×۵۰ سطل (`false_premise`، `true_premise_optimize`، `multi_engine_and_bash`، `simple_direct_guard`، `adversarial_and_discovery`) با گیت‌های الزامی قفل SHA-256 فاز ۰، جداسازی ۱۰۰٪ `kb_commit_discovery`، صفر نشت CJK، تعادل `<think>`، قرارداد ابزار و گزارش JSON/Markdown.
+  - تزریق مستقیم سلول گیت Golden-250 به نوت‌بوک `notebooks/epistemic_phase6_phase7_colab_t4.ipynb` پیش از آپلود خصوصی به Hugging Face.
+- **گسترش دیتاست فاز ۵ (`src/aaip/data/epistemic_dataset_builder.py` + `data/epistemic_phase5/`):**
+  - افزودن مثال اجرای موازی واقعی (`kb_query` + `bash` در یک نوبت) و دو برابر کردن جفت‌های DPO/SFT نقادی خصمانه به **۱۶ جفت متنوع** (شامل همزمانی، کش Redis، همبستگی/علیت، Hash-Flooding، `asyncio`، SQL Injection، نظریه گراف و پذیرش صادقانه)، با **۰٪ نشت Golden-250** و **۳۵.۵۶٪ Replay فارسی**.
+- **کشف و رفع باگ دیپلوی HF Space + لانچر ۳۲ بیتی + راهنمای عملیات:**
+  - افزودن `configs/` و `eval/` به `Dockerfile` و `src/aaip/deploy/push_hf_space.py` + تنظیم `AAIP_DISCOVERY_DRY_RUN=true` به عنوان پیش‌فرض امن فاز ۸ (باندل نهایی: ۱۰۳ فایل، ۱.۴۶ MB، `private: true`، `secret_scan: clean`).
+  - ساخت لانچر محلی ۳۲-بیتی `scripts/run_32bit_local.sh` (اجرای `llama-server` هسته `Q4_K_M` + `--lora` نقاد DoRA + FastAPI زیر ۷۵۰ MB رم) و راهنمای فارسی `docs/15-ultimate-e2e-operations-guide-fa.md`.
+- **دابل‌چک با مثال نقض و تست زنده:** **۱۵۰ از ۱۵۰ تست `pytest`** + `push_hf_space --dry-run` + `node --check` + `bash -n` + `compileall` + `SECURITY_SCAN_OK` + تایید زنده سرور `v2.0.0` روی `0.0.0.0:7860` (`POST /api/epistemic/unlock-gate` => `ok: true`، `short_circuit_score: 1.0`) پاس و پوش شد.
+
+
 
 
 

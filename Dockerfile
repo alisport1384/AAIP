@@ -16,7 +16,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PORT=7860 \
     AAIP_DATA_DIR=/home/user/aaip_data \
     AAIP_PRELOAD_DOCS=/home/user/app/docs \
-    AAIP_BACKEND=auto
+    AAIP_BACKEND=auto \
+    AAIP_DISCOVERY_DRY_RUN=true
 
 WORKDIR /home/user/app
 
@@ -25,9 +26,11 @@ COPY --chown=user requirements-app.txt ./
 RUN pip install --no-cache-dir --upgrade pip && \
     pip install --no-cache-dir -r requirements-app.txt
 
-# Copy AAIP source & Persian docs
+# Copy AAIP source, Persian docs, frozen Phase 0 contracts & Golden-250 benchmark
 COPY --chown=user src ./src
 COPY --chown=user docs ./docs
+COPY --chown=user configs ./configs
+COPY --chown=user eval ./eval
 COPY --chown=user pyproject.toml ./
 
 RUN mkdir -p /home/user/aaip_data && chown -R user:user /home/user/aaip_data

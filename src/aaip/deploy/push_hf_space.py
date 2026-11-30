@@ -94,6 +94,12 @@ def stage_hf_space_bundle(repo_root: str | Path, staging_dir: str | Path) -> dic
             raise FileNotFoundError(f"Required Space directory missing: {s_dir}")
         shutil.copytree(s_dir, dst_root / folder, ignore=_ignore_copy)
 
+    # Include frozen Phase 0 contracts & Golden-250 lockfiles when present in repository
+    for optional_folder in ("configs", "eval"):
+        s_dir = src_root / optional_folder
+        if s_dir.exists() and s_dir.is_dir():
+            shutil.copytree(s_dir, dst_root / optional_folder, ignore=_ignore_copy)
+
     _validate_space_readme(dst_root / "README.md")
 
     secret_hits = _scan_directory_for_secrets(dst_root)
