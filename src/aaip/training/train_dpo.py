@@ -246,6 +246,19 @@ def run_dpo_training(
     model.save_pretrained(str(resolved_out))
     tokenizer.save_pretrained(str(resolved_out))
 
+    # Sanitize auto-generated PEFT README.md so HF Hub never rejects local `/content/drive/...` base_model paths!
+    readme_path = resolved_out / "README.md"
+    hf_safe_base = (
+        base_model_id
+        if ("/" in base_model_id and not base_model_id.startswith("/") and not Path(base_model_id).exists())
+        else "Qwen/Qwen2.5-0.5B-Instruct"
+    )
+    readme_path.write_text(
+        f"---\nbase_model: {hf_safe_base}\nlibrary_name: peft\ntags:\n  - aaip\n  - persian\n  - adversarial-dpo\n---\n\n"
+        "# AAIP Adversarial Counter-Skeptic Adapter (Rank-8 + On-Policy DPO)\n",
+        encoding="utf-8",
+    )
+
     # Measure compact unmerged adapter footprint (must be tiny ~2.5-6.5 MB on 0.5B!)
     adapter_bytes = sum(
         p.stat().st_size for p in resolved_out.rglob("*.safetensors") if p.is_file()

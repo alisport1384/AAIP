@@ -120,7 +120,8 @@ def test_phase6_phase7_configs_dpo_loss_and_private_colab_notebook() -> None:
 
     assert p7["project"]["private_hf"] is True
     assert p7["lora"]["r"] == 8
-    assert p7["lora"]["use_dora"] is True
+    # Standard Rank-8 LoRA (use_dora=False) guarantees 100% native llama.cpp convert_lora_to_gguf.py 32-bit compatibility
+    assert p7["lora"]["use_dora"] is False
     assert p7["dpo"]["ref_model"] is None
     assert p7["dpo"]["beta"] == 0.1
 
@@ -131,7 +132,7 @@ def test_phase6_phase7_configs_dpo_loss_and_private_colab_notebook() -> None:
     assert margin_bad < 0.0 and acc_bad == 0.0
     assert loss_good < loss_bad
 
-    # Verify Colab T4 notebook is valid JSON, private=True, and uses exact CLI flags
+    # Verify Colab/Kaggle notebook is valid JSON, private=True, CPU-safe, and uses exact CLI flags
     nb_path = Path("notebooks/epistemic_phase6_phase7_colab_t4.ipynb")
     nb = json.loads(nb_path.read_text(encoding="utf-8"))
     all_src = "\n".join("".join(c.get("source", [])) for c in nb["cells"])
@@ -140,4 +141,37 @@ def test_phase6_phase7_configs_dpo_loss_and_private_colab_notebook() -> None:
     assert "--output-root" in all_src
     assert "adapter_final" in all_src
     assert "export_gguf_lora_adapter" in all_src
+    assert "shutil.which('nvidia-smi')" in all_src
+    assert "FORCE_RETRAIN_V2" in all_src
     assert "Q4_K_M" in all_src and "Q8_0" in all_src
+
+
+def test_external_replay_cannot_dilute_epistemic_routing_share(tmp_path: Path) -> None:
+    """Regression test: even 200 external Phase 1 rows must keep persian_replay balanced (~33-38%)."""
+    ext_replay = tmp_path / "huge_phase1_replay.jsonl"
+    rows = [
+        json.dumps(
+            {
+                "messages": [
+                    {"role": "user", "content": f"توضیح کوتاه فارسی درباره مفهوم شماره {i} بده."},
+                    {"role": "assistant", "content": f"مفهوم شماره {i} در مهندسی نرم‌افزار کاربرد زیادی دارد و یادگیری آن مفید است."},
+                ]
+            },
+            ensure_ascii=False,
+        )
+        for i in range(200)
+    ]
+    ext_replay.write_text("\n".join(rows) + "\n", encoding="utf-8")
+
+    rep = build_epistemic_phase5_datasets(
+        output_dir=tmp_path / "phase5_out",
+        external_persian_replay_path=ext_replay,
+        epistemic_repeat=2,
+    )
+    assert rep["ok"] is True
+    assert rep["golden_250_leakage"]["passed"] is True
+    assert 0.30 <= rep["persian_replay_ratio"] <= 0.39
+    assert rep["core_train_buckets"]["multi_engine_web_search_and_read"] >= 20
+    assert rep["core_train_buckets"]["false_premise_refutation"] >= 8
+    assert rep["core_train_buckets"]["true_premise_optimization"] >= 6
+

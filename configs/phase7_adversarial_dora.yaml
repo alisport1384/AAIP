@@ -21,7 +21,9 @@ lora:
   lora_dropout: 0.05
   bias: none
   task_type: CAUSAL_LM
-  use_dora: true
+  # Standard Rank-8 LoRA (~4.4 MB) ensures 100% native `llama.cpp/convert_lora_to_gguf.py` 32-bit compatibility
+  # (llama.cpp currently rejects PEFT DoRA's `lora_magnitude_vector` tensor).
+  use_dora: false
   target_modules:
     - q_proj
     - k_proj

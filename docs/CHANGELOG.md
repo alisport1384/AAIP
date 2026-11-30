@@ -413,6 +413,22 @@
   - ساخت لانچر محلی ۳۲-بیتی `scripts/run_32bit_local.sh` (اجرای `llama-server` هسته `Q4_K_M` + `--lora` نقاد DoRA + FastAPI زیر ۷۵۰ MB رم) و راهنمای فارسی `docs/15-ultimate-e2e-operations-guide-fa.md`.
 - **دابل‌چک با مثال نقض و تست زنده:** **۱۵۰ از ۱۵۰ تست `pytest`** + `push_hf_space --dry-run` + `node --check` + `bash -n` + `compileall` + `SECURITY_SCAN_OK` + تایید زنده سرور `v2.0.0` روی `0.0.0.0:7860` (`POST /api/epistemic/unlock-gate` => `ok: true`، `short_circuit_score: 1.0`) پاس و پوش شد.
 
+---
+
+## دوره ۲۴ — تحلیل لاگ اجرای واقعی Colab T4/CPU (`لاگ-5.txt`) و رفع ۴ گلوگاه کلیدی برای عبور از گیت Golden-250 و سازگاری ۱۰۰٪ GGUF-LoRA ۳۲ بیتی
+- **تاریخ:** ۲۰۲۶-۱۱-۳۰
+- **یافته‌های ممیزی از اجرای واقعی کاربر (`لاگ-5.txt`):**
+  1. `AliErfun/AAIP-Epistemic-Core-0.5B-v1` (۹۴۲ MB) و `AliErfun/AAIP-Epistemic-Core-0.5B-GGUF` (`Q4_K_M` 397.8 MB، `Q8_0` 531.0 MB، `f16` 994.1 MB — هر سه با ۲۹۰ تنسور سالم) با موفقیت به‌صورت **Private** روی Hugging Face آپلود شدند.
+  2. **علت ریشه‌ای مسدود شدن گیت Golden-250 فاز ۶ (`multi_engine_and_bash: 0%`):** در اجرای اول، ریپلی فارسی خارجی نسبت آموزشی را به بیش از ۶۰٪ متن بدون ابزار تغییر داده بود، `gradient_accumulation_steps=16` تنها ~۳۶ گام بهینه‌سازی تولید کرده بود و `max_new_tokens=512` باعث قطع شدن وسط تگ `<think>` می‌شد.
+  3. **علت خطای `convert_lora_to_gguf.py` در `llama.cpp`:** تنسور `lora_magnitude_vector` ناشی از `use_dora=true` هنوز توسط اسکریپت `convert_lora_to_gguf.py` در `llama.cpp` پشتیبانی نمی‌شود.
+  4. **علت خطای `400 Bad Request` در آپلود `AAIP-Adversarial-DoRA-r8` و خطای `FileNotFoundError: nvidia-smi` روی Colab CPU:** فایل `README.md` خودکار PEFT مسیر محلی `/content/drive/...` را در فیلد `base_model` قرار داده بود، و سلول ۱ بدون بررسی `shutil.which('nvidia-smi')` دستور GPU را اجرا می‌کرد.
+- **اصلاحات اعمال‌شده:**
+  - ارتقای `src/aaip/data/epistemic_dataset_builder.py` (System Prompt دقیق ۹۸ کلمه‌ای با فهرست ۶ گروه موتور و قرارداد صریح، افزودن مسیرهای بدون نشت برای همه ۶ گروه جستجو، `bash`، رد پیش‌فرض غلط، بهینه‌سازی پیش‌فرض درست و پاسخ مستقیم کوتاه + قفل نسبت Replay در ۳۲٪–۳۸٪ حتی با ۲۰۰ ردیف خارجی) و بازتولید `data/epistemic_phase5/` (**۰ نشت Golden-250**، `persian_replay_ratio=0.3408`).
+  - ارتقای `configs/phase6_epistemic_core.yaml` (`epochs=5`، `grad_accum=4`، `lr=2e-4`) و `configs/phase7_adversarial_dora.yaml` (`use_dora=false` Rank-8 LoRA برای سازگاری ۱۰۰٪ با `convert_lora_to_gguf.py` ۳۲ بیتی).
+  - ارتقای `src/aaip/training/train_dpo.py` (پاک‌سازی خودکار `README.md` برای سازگاری با HF Hub)، `src/aaip/eval/golden_250_runner.py` (`max_new_tokens=1024`، `repetition_penalty=1.08`، جدول متریک‌های عددی در Markdown) و نوت‌بوک `notebooks/epistemic_phase6_phase7_colab_t4.ipynb` (محافظ CPU-safe برای `nvidia-smi`، پرچم `FORCE_RETRAIN_V2` و پاک‌سازی خودکار `README.md` پیش از آپلود خصوصی).
+- **دابل‌چک با مثال نقض:** افزودن تست رگرسیون `test_external_replay_cannot_dilute_epistemic_routing_share` (تضمین حفظ تعادل حتی با ۲۰۰ ردیف Replay خارجی) + اجرای کامل `pytest` + `compileall` + اسکن امنیتی.
+
+
 
 
 

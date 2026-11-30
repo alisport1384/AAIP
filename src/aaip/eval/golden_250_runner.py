@@ -317,10 +317,20 @@ def render_golden_250_markdown(report: dict[str, Any]) -> str:
         "",
         f"**Verdict:** {report['verdict']}",
         "",
+        "## Metrics Summary",
+        "| Metric | Value |",
+        "|---|---|",
+    ]
+    for k, v in (report.get("metrics") or {}).items():
+        fmt_v = f"{v*100:.1f}%" if isinstance(v, float) and k.endswith("_rate") else str(v)
+        lines.append(f"| `{k}` | {fmt_v} |")
+
+    lines.extend([
+        "",
         "## Release Gates",
         "| Gate | Status |",
         "|---|---|",
-    ]
+    ])
     for g, ok in report["gates"].items():
         lines.append(f"| `{g}` | {'✅ PASS' if ok else '❌ FAIL'} |")
 
@@ -353,7 +363,7 @@ def _generate_via_hf_checkpoint(
     model_dir: str,
     adapter_dir: str | None,
     system_prompt: str,
-    max_new_tokens: int = 512,
+    max_new_tokens: int = 1024,
 ) -> dict[str, str]:
     import torch
     import transformers
@@ -385,6 +395,7 @@ def _generate_via_hf_checkpoint(
                 **enc,
                 max_new_tokens=max_new_tokens,
                 do_sample=False,
+                repetition_penalty=1.08,
                 pad_token_id=tokenizer.pad_token_id or tokenizer.eos_token_id,
             )
         gen = out_ids[0][enc["input_ids"].shape[1] :]
@@ -398,7 +409,7 @@ def _generate_via_openai_endpoint(
     base_url: str,
     model_name: str,
     system_prompt: str,
-    max_new_tokens: int = 512,
+    max_new_tokens: int = 1024,
 ) -> dict[str, dict[str, Any]]:
     endpoint = f"{base_url.rstrip('/')}/v1/chat/completions"
     preds: dict[str, dict[str, Any]] = {}
