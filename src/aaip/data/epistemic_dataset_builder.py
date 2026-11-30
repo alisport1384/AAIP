@@ -933,11 +933,13 @@ def _load_persian_replay(
             msgs = obj.get("messages", [])
             if len(msgs) < 2:
                 continue
-            # Filter out any CJK-contaminated or malformed think rows
+            # Filter out any CJK-contaminated, oversized, or malformed think rows
             asst_text = "\n".join(m.get("content", "") for m in msgs if m.get("role") == "assistant")
+            if not asst_text.strip() or len(asst_text) > 2500:
+                continue
             if _CJK_RE.search(asst_text):
                 continue
-            if "<think>" in asst_text and "</think>" not in asst_text:
+            if asst_text.count("<think>") != asst_text.count("</think>"):
                 continue
             cleaned_msgs = (
                 [{"role": "system", "content": EPISTEMIC_CORE_SYSTEM_PROMPT}, *msgs[1:]]
