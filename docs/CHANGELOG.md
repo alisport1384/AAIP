@@ -342,6 +342,24 @@
 - **خروجی ساخته‌شده:** تدوین و ثبت سند رسمی نقشه ساخت `docs/14-compact-epistemic-master-plan.md` شامل ممیزی ۵ مثال نقض حیاتی، بودجه دقیق حداقل حجم و نقشه ترتیبی ۱۰ فازه (فاز ۰ تا ۹) به‌گونه‌ای که فازهای ۰ تا ۵ بدون نیاز به GPU در همین ۲۴ ساعت انتظار سهمیه Colab قابل پیاده‌سازی و تست هستند.
 - **وضعیت دوره ۱۸:** ✅ ۱۲۳/۱۲۳ تست پاس شد؛ پوش به `origin/main` و آماده شروع فاز ۰ پس از تأیید ۲ انتخاب کاربر.
 
+---
+
+## دوره ۱۹ — قفل الزام پردازنده ۳۲ بیتی + تکمیل کامل **فاز ۰، فاز ۱ و فاز ۲** معماری کم‌حجم معرفتی (`AAIP v2`)
+- **تاریخ:** ۲۰۲۶-۱۱-۳۰
+- **الزام جدید کاربر:** حفظ کامل قابلیت‌ها روی پردازنده‌های **۳۲ بیتی** (سقف رم ۲–۳ GB) + پوش تمام گزارشات و پلن‌ها (`docs/references/QWEN_ULTIMATE_END_TO_END_MASTER_GUIDE.md` و `docs/14-compact-epistemic-master-plan.md`).
+- **سرچ وب ۲۰۲۶ برای ۳۲ بیت:** کشف ناسازگاری ۳۲ بیتی و کرش `SIGILL` کتابخانه `LanceDB/pyarrow` روی CPUهای فاقد AVX2 (`paperless-ngx PR #12990`) ← طراحی مخزن استاندارد ۳۲-بیت-امن `SQLite3 FTS5 + Float16 Blob` (با همگام‌سازی اختیاری `LanceDB` روی ۶۴ بیت) و مدل `AAIP-Qwen2.5-0.5B` (`~390 MB` در `Q4_K_M` + آداپتور `GGUF LoRA` ~۲.۵ تا ۶.۵ MB ← کل مصرف رم زیر ۷۵۰ MB).
+- **فایل‌ها و ماژول‌های ساخته‌شده (فازهای ۰ تا ۲):**
+  - **فاز ۰ (قفل قراردادها و بنچمارک ۲۵۰ تستی):**
+    - `configs/tool_contracts.json` + `src/aaip/tools/contracts.py` (۶ ابزار `READ_ONLY_TOOLS` + جداسازی فیزیکی ۱ ابزار قفل‌شده `kb_commit_discovery` در `ARBITER_COMMIT_TOOLS`)
+    - `eval/golden_eval_250.jsonl` (۲۵۰ سوال دست‌ساز یکتا در ۵ سبد × ۵۰ تست با صفر همپوشانی با داده‌های قبلی) + `src/aaip/eval/golden_eval_250.py` + قفل کریپتوگرافیک `eval/phase0_locks.sha256`
+  - **فاز ۱ (سندباکس آفلاین فوق‌سبک `bash`):**
+    - `src/aaip/tools/sandbox_bash.py` (لایه ۱: `Bubblewrap` ۸۸ کیلوبایتی با `--unshare-all --clearenv --ro-bind /usr --tmpfs /workspace`؛ لایه ۲: فالبک امن خودکار برای Docker/HF Spaces و CPUهای ۳۲ بیتی با `clearenv`، `rlimit` 512MB/64PID/20MB، قطع شبکه در `sitecustomize.py` و CLI، `stdin=DEVNULL`، قتل گروه پردازه در تایم‌اوت و برش خروجی)
+  - **فاز ۲ (موتور جستجوی ۶گروهه + خواننده `BM25` و PDF):**
+    - `src/aaip/web/search_gateway.py` (`SearXNG` اصلی + API رایگان مستقیم برای ۶ گروه `general_web`, `arxiv`, `pubmed`, `scholar`, `code`, `news_wiki` + مترجم سینتکس ضدتزریق `site:` روی موتورهای علمی + کش ۳۲-بیت-امن `SQLite3` با TTL هوشمند ۱۵m/6h و مدارقطع‌کن ۴ ثانیه‌ای)
+    - `src/aaip/web/reader_gateway.py` (سد SSRF در درخواست و تمام ریدایرکت‌ها + خوانش HTML و PDF + فیلتر `BM25` Fit-Markdown با سقف ۶,۰۰۰ کاراکتر + قرنطینه ضدتزریق `<untrusted_web_content>`)
+- **دابل‌چک با مثال نقض:** ۱۱ تست نفوذ و مثال نقض جدید (`tests/test_epistemic_phase0_and_phase1.py` و `tests/test_epistemic_phase2_search_and_reader.py`) — مجموع کل: **۱۳۴ از ۱۳۴ تست `pytest`** پاس شد؛ `compileall` و `SECURITY_SCAN_OK` تایید و پوش به `origin/main`.
+
+
 
 
 

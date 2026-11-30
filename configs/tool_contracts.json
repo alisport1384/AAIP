@@ -1,0 +1,319 @@
+{
+  "contract_version": "2.0.0-frozen",
+  "description": "Frozen 6+1 JSON tool contracts for AAIP Epistemic Core, Adversarial-DoRA, and Binary Discovery. Do not rename parameters after Phase 0 lock.",
+  "engine_groups": [
+    "general_web",
+    "arxiv",
+    "pubmed",
+    "scholar",
+    "code",
+    "news_wiki"
+  ],
+  "time_ranges": [
+    "any",
+    "day",
+    "month",
+    "year"
+  ],
+  "outcome_types": [
+    "decisive_win",
+    "conditional_synthesis"
+  ],
+  "volatility_classes": [
+    "immutable_logic_or_core_cs",
+    "slow_moving_science_or_engineering",
+    "fast_moving_tech_or_policy",
+    "volatile_news_or_market"
+  ],
+  "read_only_tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "kb_list_categories",
+        "description": "فهرست دسته‌بندی‌های موجود در کش حافظه رم مخزن خصوصی کشف‌های دیالکتیکی (catalog.json) را بدون نیاز به ورودی برمی‌گرداند.",
+        "parameters": {
+          "type": "object",
+          "properties": {},
+          "required": [],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "kb_query",
+        "description": "جستجوی ترکیبی در کارت‌های دیالکتیکی تاییدشده مخزن خصوصی (SQLite FTS5 + float16 / LanceDB) برای بازیابی نتیجه اثبات‌شده و نقشه رد استدلال‌های غلط.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "category_slug": {
+              "type": "string",
+              "description": "اسلاگ سلسله‌مراتبی دسته (مثلاً 'database_systems/transactions') یا رشته خالی برای جستجو در همه دسته‌ها."
+            },
+            "query": {
+              "type": "string",
+              "minLength": 1,
+              "description": "عبارت جستجوی فشرده و دقیق به فارسی یا انگلیسی."
+            },
+            "top_k": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 20,
+              "default": 5,
+              "description": "تعداد کارت‌های برتر بازیابی‌شده (پیش‌فرض ۵)."
+            }
+          },
+          "required": [
+            "category_slug",
+            "query"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "web_search",
+        "description": "جستجوی چندموتوره هدفمند (SearXNG و موتورهای تخصصی رایگان) با انتخاب دقیق گروه موتور جستجو.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "query": {
+              "type": "string",
+              "minLength": 1,
+              "description": "کلیدواژه‌های فشرده جستجو (برای گروه‌های arxiv/pubmed/scholar/code ترجیحاً به انگلیسی)."
+            },
+            "engine_group": {
+              "type": "string",
+              "enum": [
+                "general_web",
+                "arxiv",
+                "pubmed",
+                "scholar",
+                "code",
+                "news_wiki"
+              ],
+              "description": "گروه موتور جستجوی تخصصی متناسب با ماهیت پرسش."
+            },
+            "time_range": {
+              "type": "string",
+              "enum": [
+                "any",
+                "day",
+                "month",
+                "year"
+              ],
+              "default": "any",
+              "description": "بازه زمانی نتایج (پیش‌فرض any)."
+            },
+            "domain_filter": {
+              "type": "string",
+              "default": "",
+              "description": "فیلتر دامنه اختیاری (فقط در general_web به site: ترجمه می‌شود؛ مثلاً 'postgresql.org')."
+            },
+            "exact_phrase": {
+              "type": "string",
+              "default": "",
+              "description": "عبارت دقیق اختیاری برای تطبیق عینی."
+            }
+          },
+          "required": [
+            "query",
+            "engine_group"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "read_webpage",
+        "description": "واکشی امن صفحه وب یا مقاله PDF (با سد SSRF)، استخراج بخش‌های مرتبط با focus_query به شکل Fit Markdown (فیلتر BM25) و بازگشت درون تگ قرنطینه <untrusted_web_content>.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "url": {
+              "type": "string",
+              "minLength": 8,
+              "description": "نشانی معتبر http/https صفحه وب یا PDF."
+            },
+            "focus_query": {
+              "type": "string",
+              "minLength": 1,
+              "description": "پرسش یا کلیدواژه هدف برای برش دقیق پاراگراف‌های مرتبط با فیلتر BM25."
+            }
+          },
+          "required": [
+            "url",
+            "focus_query"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "bash",
+        "description": "اجرای آفلاین و کاملاً ایزوله دستورات لینوکس و python3 -c در سندباکس فوق‌سبک Bubblewrap (بدون دسترسی اینترنت و بدون متغیرهای سرور) برای اثبات ریاضی، آماری، کد و مثال نقض.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string",
+              "minLength": 1,
+              "description": "دستور غیرتعاملی شل یا python3 -c برای اجرای آفلاین."
+            }
+          },
+          "required": [
+            "command"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    {
+      "type": "function",
+      "function": {
+        "name": "ask_user",
+        "description": "توقف ارادی حلقه اجرا تنها زمانی که خواسته کاربر واقعاً دوپهلو است و برای ادامه به انتخاب شفاف کاربر نیاز است.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "question": {
+              "type": "string",
+              "minLength": 1,
+              "description": "سوال شفاف و کوتاه برای رفع ابهام از کاربر."
+            },
+            "options": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "minLength": 1
+              },
+              "minItems": 2,
+              "maxItems": 5,
+              "description": "گزینه‌های پیشنهادی مشخص برای انتخاب سریع کاربر."
+            }
+          },
+          "required": [
+            "question",
+            "options"
+          ],
+          "additionalProperties": false
+        }
+      }
+    }
+  ],
+  "arbiter_commit_tools": [
+    {
+      "type": "function",
+      "function": {
+        "name": "kb_commit_discovery",
+        "description": "ابزار قفل‌شده انحصاری گام ۶ سامانه کشف دوتایی: ثبت یک کارت دیالکتیکی اثبات‌شده در صف تک‌نویسنده مخزن خصوصی Hugging Face. در چت عادی، مود مخالف و آینه‌ها مطلقاً غیرفعال است.",
+        "parameters": {
+          "type": "object",
+          "properties": {
+            "category_slug": {
+              "type": "string",
+              "minLength": 2,
+              "description": "اسلاگ سلسله‌مراتبی دسته (مثلاً 'database_systems/transactions')."
+            },
+            "goal_proposition": {
+              "type": "string",
+              "minLength": 5,
+              "description": "گزاره یا فرضیه اصلی مورد بررسی در کشف دوتایی."
+            },
+            "outcome_type": {
+              "type": "string",
+              "enum": [
+                "decisive_win",
+                "conditional_synthesis"
+              ],
+              "description": "نوع نتیجه قطعی یا تلفیق شرطی اثبات‌شده."
+            },
+            "winning_conclusion": {
+              "type": "string",
+              "minLength": 10,
+              "description": "نتیجه‌گیری علمی/مهندسی اثبات‌شده و مستند."
+            },
+            "verified_evidence": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "source": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "v_quote": {
+                    "type": "string",
+                    "minLength": 5
+                  }
+                },
+                "required": [
+                  "source",
+                  "v_quote"
+                ],
+                "additionalProperties": false
+              },
+              "description": "لیست شواهد دارای نقل‌قول تاییدشده قطعی (<v_quote>)."
+            },
+            "educational_refutation_map": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "defeated_argument": {
+                    "type": "string",
+                    "minLength": 3
+                  },
+                  "why_it_failed": {
+                    "type": "string",
+                    "minLength": 5
+                  }
+                },
+                "required": [
+                  "defeated_argument",
+                  "why_it_failed"
+                ],
+                "additionalProperties": false
+              },
+              "description": "نقشه آموزشی قفل‌شده هر استدلال ردشده به علت دقیق شکست آن."
+            },
+            "volatility_class": {
+              "type": "string",
+              "enum": [
+                "immutable_logic_or_core_cs",
+                "slow_moving_science_or_engineering",
+                "fast_moving_tech_or_policy",
+                "volatile_news_or_market"
+              ],
+              "description": "کلاس نوسان و پایداری زمانی گزاره."
+            },
+            "valid_until": {
+              "type": "string",
+              "minLength": 10,
+              "description": "تاریخ انقضای ISO-8601 UTC (مثلاً '2031-11-29T00:00:00Z')."
+            }
+          },
+          "required": [
+            "category_slug",
+            "goal_proposition",
+            "outcome_type",
+            "winning_conclusion",
+            "verified_evidence",
+            "educational_refutation_map",
+            "volatility_class",
+            "valid_until"
+          ],
+          "additionalProperties": false
+        }
+      }
+    }
+  ]
+}
