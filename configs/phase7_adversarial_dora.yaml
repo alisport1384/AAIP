@@ -1,0 +1,64 @@
+# Phase 7: Adversarial Counter-Skeptic DoRA Adapter (UNMERGED ~2.5-6.5 MB!)
+# Trained on top of merged Phase 6 AAIP-Epistemic-Core:
+#   Stage 7A: Lightweight DoRA (r=8) SFT warm-start on adversarial counterexamples
+#   Stage 7B: On-Policy DPO (beta=0.1, ref_model=None -> zero extra VRAM on T4 16GB!)
+# 32-Bit CPU Export: PEFT safetensors (~4 MB) + llama.cpp GGUF LoRA (`--lora` on 32-bit!)
+
+project:
+  name: aaip-adversarial-dora
+  phase: 7
+  seed: 42
+  private_hf: true
+
+model:
+  # Override via --base-model with merged Phase 6 AAIP-Epistemic-Core path
+  base_model_id: outputs/phase6-epistemic-core-merged
+  max_seq_length: 2048
+
+lora:
+  r: 8
+  lora_alpha: 16
+  lora_dropout: 0.05
+  bias: none
+  task_type: CAUSAL_LM
+  use_dora: true
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - gate_proj
+    - up_proj
+    - down_proj
+
+training:
+  output_dir: outputs/phase7-adversarial-dora-sft
+  precision_mode: auto
+  num_train_epochs: 3
+  max_steps: -1
+  per_device_train_batch_size: 1
+  per_device_eval_batch_size: 1
+  gradient_accumulation_steps: 8
+  eval_accumulation_steps: 1
+  group_by_length: true
+  learning_rate: 1.0e-4
+  weight_decay: 0.01
+  warmup_ratio: 0.1
+  lr_scheduler_type: cosine
+  max_grad_norm: 1.0
+  gradient_checkpointing: true
+  logging_steps: 2
+  save_steps: 20
+  eval_steps: 20
+  save_total_limit: 2
+
+dpo:
+  output_dir: outputs/phase7-adversarial-dora-final
+  beta: 0.1
+  learning_rate: 5.0e-5
+  num_train_epochs: 2
+  per_device_train_batch_size: 1
+  gradient_accumulation_steps: 4
+  max_length: 1536
+  max_prompt_length: 768
+  ref_model: null

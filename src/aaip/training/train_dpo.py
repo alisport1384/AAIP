@@ -1,0 +1,338 @@
+"""Phase 7: Memory-Safe On-Policy DPO Trainer (`ref_model=None` + DoRA r=8) & 32-Bit GGUF LoRA Export.
+
+Highlights:
+- Implements exact Direct Preference Optimization (Rafailov et al., 2023) using PEFT's
+  `disable_adapter()` context manager as the implicit reference policy (`ref_model=None`),
+  requiring ZERO extra base-model VRAM on free Colab T4 (16 GB)!
+- Zero TRL version fragility: uses clean, audited PyTorch DPO loss (`-log sigmoid(beta * margin)`)
+  over exact assistant-response log-probabilities (masked prompt tokens!).
+- Preserves the compact unmerged `Adversarial-DoRA (r=8)` footprint (~2.5-6.5 MB on 0.5B).
+- Provides `export_gguf_lora_adapter()` to convert the PEFT adapter into a portable
+  `llama.cpp` GGUF LoRA file (`--lora`) for 32-bit CPU inference!
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+from aaip.training.loss_masking import ensure_qwen_pad_token
+from aaip.training.precision import resolve_precision_plan
+
+
+def compute_dpo_loss(
+    policy_chosen_logps: Any,
+    policy_rejected_logps: Any,
+    ref_chosen_logps: Any,
+    ref_rejected_logps: Any,
+    beta: float = 0.1,
+) -> tuple[Any, float, float]:
+    """Compute scalar DPO loss, implicit reward margin, and pairwise accuracy.
+
+    Pure PyTorch (or float-compatible in unit tests):
+        margin = (pi_chosen - ref_chosen) - (pi_rejected - ref_rejected)
+        loss = -logsigmoid(beta * margin)
+    """
+    try:
+        import torch
+        import torch.nn.functional as F
+
+        if isinstance(policy_chosen_logps, torch.Tensor):
+            pi_logratios = policy_chosen_logps - policy_rejected_logps
+            ref_logratios = ref_chosen_logps - ref_rejected_logps
+            logits = pi_logratios - ref_logratios
+            loss = -F.logsigmoid(beta * logits).mean()
+            chosen_rewards = beta * (policy_chosen_logps - ref_chosen_logps).detach()
+            rejected_rewards = beta * (policy_rejected_logps - ref_rejected_logps).detach()
+            margin = float((chosen_rewards - rejected_rewards).mean().item())
+            acc = float((chosen_rewards > rejected_rewards).float().mean().item())
+            return loss, margin, acc
+    except ImportError:
+        pass
+
+    # Pure-Python scalar fallback (enables zero-torch 32-bit unit testing!)
+    pi_logratios = float(policy_chosen_logps) - float(policy_rejected_logps)
+    ref_logratios = float(ref_chosen_logps) - float(ref_rejected_logps)
+    scaled = float(beta) * (pi_logratios - ref_logratios)
+    # Numerically stable -log(sigmoid(x)) = log(1 + exp(-x))
+    loss_val = math.log1p(math.exp(-scaled)) if scaled >= 0 else (-scaled + math.log1p(math.exp(scaled)))
+    acc_val = 1.0 if scaled > 0 else 0.0
+    return loss_val, scaled, acc_val
+
+
+def _load_dpo_pairs(path: str | Path) -> list[dict[str, Any]]:
+    rows: list[dict[str, Any]] = []
+    for line in Path(path).read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if line:
+            rows.append(json.loads(line))
+    return rows
+
+
+def _format_chatml_prompt_and_response(
+    tokenizer: Any,
+    prompt_messages: list[dict[str, str]],
+    response_messages: list[dict[str, str]],
+    max_length: int,
+) -> tuple[list[int], list[int]]:
+    """Build exact token IDs and response-only labels (`-100` on prompt tokens)."""
+    prompt_ids = tokenizer.apply_chat_template(
+        prompt_messages,
+        tokenize=True,
+        add_generation_prompt=True,
+    )
+    if not isinstance(prompt_ids, list):
+        prompt_ids = list(prompt_ids["input_ids"])
+
+    full_ids = tokenizer.apply_chat_template(
+        [*prompt_messages, *response_messages],
+        tokenize=True,
+        add_generation_prompt=False,
+    )
+    if not isinstance(full_ids, list):
+        full_ids = list(full_ids["input_ids"])
+
+    full_ids = full_ids[:max_length]
+    prompt_len = min(len(prompt_ids), len(full_ids))
+    labels = [-100] * prompt_len + list(full_ids[prompt_len:])
+    return full_ids, labels
+
+
+def _sequence_logprob(model: Any, input_ids: Any, labels: Any) -> Any:
+    """Compute sum of token log-probabilities over non-masked (`!= -100`) assistant tokens."""
+    import torch
+    import torch.nn.functional as F
+
+    outputs = model(input_ids=input_ids)
+    logits = outputs.logits[:, :-1, :].float()
+    shift_labels = labels[:, 1:]
+    mask = shift_labels != -100
+    safe_labels = shift_labels.clamp(min=0)
+    log_probs = F.log_softmax(logits, dim=-1)
+    token_logps = torch.gather(log_probs, dim=-1, index=safe_labels.unsqueeze(-1)).squeeze(-1)
+    return (token_logps * mask.float()).sum(dim=-1)
+
+
+def run_dpo_training(
+    *,
+    config_path: str | Path,
+    dpo_file: str | Path,
+    base_model_override: str | None = None,
+    adapter_init_path: str | None = None,
+    output_dir: str | None = None,
+    precision_mode: str | None = None,
+    smoke_test: bool = False,
+) -> dict[str, Any]:
+    """Train Phase 7 Adversarial-DoRA (r=8) via zero-extra-VRAM `ref_model=None` DPO."""
+    import inspect
+    import torch
+    import transformers
+    from peft import LoraConfig, PeftModel, get_peft_model
+    from transformers import AutoModelForCausalLM, AutoTokenizer, set_seed
+
+    yaml_cfg = yaml.safe_load(Path(config_path).read_text(encoding="utf-8"))
+    seed = int(yaml_cfg.get("project", {}).get("seed", 42))
+    set_seed(seed)
+
+    model_cfg = yaml_cfg["model"]
+    lora_cfg = yaml_cfg["lora"]
+    dpo_cfg = yaml_cfg.get("dpo", {})
+
+    base_model_id = str(base_model_override or model_cfg["base_model_id"])
+    resolved_out = Path(output_dir or dpo_cfg.get("output_dir", "outputs/phase7-adversarial-dora-final"))
+    resolved_out.mkdir(parents=True, exist_ok=True)
+    beta = float(dpo_cfg.get("beta", 0.1))
+    lr = float(dpo_cfg.get("learning_rate", 5e-5))
+    epochs = 1 if smoke_test else int(dpo_cfg.get("num_train_epochs", 2))
+    grad_accum = 1 if smoke_test else int(dpo_cfg.get("gradient_accumulation_steps", 4))
+    max_length = 512 if smoke_test else int(dpo_cfg.get("max_length", 1536))
+
+    plan = resolve_precision_plan(mode=precision_mode or "auto")
+    device = torch.device("cpu" if plan.use_cpu else "cuda")
+
+    tokenizer = AutoTokenizer.from_pretrained(base_model_id, use_fast=True)
+    tokenizer.padding_side = "right"
+    ensure_qwen_pad_token(tokenizer)
+
+    tf_major = int(transformers.__version__.split(".", 1)[0])
+    dtype_kwarg = "dtype" if tf_major >= 5 else "torch_dtype"
+    base_model = AutoModelForCausalLM.from_pretrained(
+        base_model_id,
+        **{dtype_kwarg: plan.torch_load_dtype(), "low_cpu_mem_usage": True},
+    )
+    base_model.config.use_cache = False
+
+    if adapter_init_path and Path(adapter_init_path).exists():
+        model = PeftModel.from_pretrained(base_model, adapter_init_path, is_trainable=True)
+    else:
+        lora_init_params = set(inspect.signature(LoraConfig.__init__).parameters.keys())
+        lora_kwargs: dict[str, Any] = {
+            "r": int(lora_cfg.get("r", 8)),
+            "lora_alpha": int(lora_cfg.get("lora_alpha", 16)),
+            "lora_dropout": float(lora_cfg.get("lora_dropout", 0.05)),
+            "bias": str(lora_cfg.get("bias", "none")),
+            "task_type": str(lora_cfg.get("task_type", "CAUSAL_LM")),
+            "target_modules": list(lora_cfg["target_modules"]),
+        }
+        if bool(lora_cfg.get("use_dora", True)) and "use_dora" in lora_init_params:
+            lora_kwargs["use_dora"] = True
+        model = get_peft_model(base_model, LoraConfig(**lora_kwargs))
+
+    model.to(device)
+    model.train()
+
+    pairs = _load_dpo_pairs(dpo_file)
+    if smoke_test:
+        pairs = pairs[:2]
+    if not pairs:
+        raise ValueError(f"No DPO pairs found in {dpo_file}")
+
+    optimizer = torch.optim.AdamW(
+        [p for p in model.parameters() if p.requires_grad],
+        lr=lr,
+        weight_decay=0.01,
+    )
+
+    step_losses: list[float] = []
+    step_accs: list[float] = []
+    step_margins: list[float] = []
+
+    optimizer.zero_grad()
+    global_step = 0
+    for _epoch in range(epochs):
+        for idx, row in enumerate(pairs, start=1):
+            c_ids, c_labels = _format_chatml_prompt_and_response(
+                tokenizer, row["prompt"], row["chosen"], max_length
+            )
+            r_ids, r_labels = _format_chatml_prompt_and_response(
+                tokenizer, row["prompt"], row["rejected"], max_length
+            )
+            c_in = torch.tensor([c_ids], dtype=torch.long, device=device)
+            c_lb = torch.tensor([c_labels], dtype=torch.long, device=device)
+            r_in = torch.tensor([r_ids], dtype=torch.long, device=device)
+            r_lb = torch.tensor([r_labels], dtype=torch.long, device=device)
+
+            # Reference log-probs with adapter disabled (ZERO extra VRAM!)
+            with torch.no_grad(), model.disable_adapter():
+                ref_c = _sequence_logprob(model, c_in, c_lb)
+                ref_r = _sequence_logprob(model, r_in, r_lb)
+
+            # Policy log-probs with active Adversarial-DoRA adapter
+            pi_c = _sequence_logprob(model, c_in, c_lb)
+            pi_r = _sequence_logprob(model, r_in, r_lb)
+
+            loss, margin, acc = compute_dpo_loss(pi_c, pi_r, ref_c, ref_r, beta=beta)
+            (loss / grad_accum).backward()
+
+            step_losses.append(float(loss.detach().item()))
+            step_margins.append(margin)
+            step_accs.append(acc)
+
+            if idx % grad_accum == 0 or idx == len(pairs):
+                torch.nn.utils.clip_grad_norm_(
+                    [p for p in model.parameters() if p.requires_grad], max_norm=1.0
+                )
+                optimizer.step()
+                optimizer.zero_grad()
+                global_step += 1
+
+    model.save_pretrained(str(resolved_out))
+    tokenizer.save_pretrained(str(resolved_out))
+
+    # Measure compact unmerged adapter footprint (must be tiny ~2.5-6.5 MB on 0.5B!)
+    adapter_bytes = sum(
+        p.stat().st_size for p in resolved_out.rglob("*.safetensors") if p.is_file()
+    )
+    summary = {
+        "ok": True,
+        "output_dir": str(resolved_out),
+        "global_steps": global_step,
+        "pairs_trained": len(pairs) * epochs,
+        "mean_loss": round(sum(step_losses) / max(1, len(step_losses)), 4),
+        "mean_reward_margin": round(sum(step_margins) / max(1, len(step_margins)), 4),
+        "mean_preference_accuracy": round(sum(step_accs) / max(1, len(step_accs)), 4),
+        "adapter_safetensors_mb": round(adapter_bytes / (1024 * 1024), 3),
+        "ref_model_zero_extra_vram": True,
+    }
+    (resolved_out / "dpo_summary.json").write_text(
+        json.dumps(summary, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+    return summary
+
+
+def export_gguf_lora_adapter(
+    *,
+    llama_cpp_dir: str | Path,
+    base_model_dir: str | Path,
+    adapter_dir: str | Path,
+    output_gguf_path: str | Path,
+    outtype: str = "f16",
+) -> dict[str, Any]:
+    """Convert unmerged PEFT DoRA/LoRA adapter into a 32-bit-compatible `llama.cpp` GGUF LoRA file."""
+    script = Path(llama_cpp_dir) / "convert_lora_to_gguf.py"
+    if not script.exists():
+        return {
+            "ok": False,
+            "error": f"llama.cpp converter not found at {script}",
+            "output_path": str(output_gguf_path),
+        }
+
+    out_path = Path(output_gguf_path)
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    cmd = [
+        sys.executable,
+        str(script),
+        str(adapter_dir),
+        "--base",
+        str(base_model_dir),
+        "--outfile",
+        str(out_path),
+        "--outtype",
+        str(outtype),
+    ]
+    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    if proc.returncode != 0 or not out_path.exists():
+        return {
+            "ok": False,
+            "returncode": proc.returncode,
+            "stderr": (proc.stderr or "")[-1200:],
+            "output_path": str(out_path),
+        }
+    return {
+        "ok": True,
+        "output_path": str(out_path),
+        "size_mb": round(out_path.stat().st_size / (1024 * 1024), 3),
+    }
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Phase 7 Zero-Extra-VRAM Adversarial-DoRA DPO Trainer.")
+    parser.add_argument("--config", default="configs/phase7_adversarial_dora.yaml")
+    parser.add_argument("--dpo-file", default="data/epistemic_phase5/adversarial_dpo_pairs.jsonl")
+    parser.add_argument("--base-model", default=None)
+    parser.add_argument("--adapter-init", default=None)
+    parser.add_argument("--output-dir", default=None)
+    parser.add_argument("--precision-mode", default="auto")
+    parser.add_argument("--smoke-test", action="store_true")
+    args = parser.parse_args()
+    summary = run_dpo_training(
+        config_path=args.config,
+        dpo_file=args.dpo_file,
+        base_model_override=args.base_model,
+        adapter_init_path=args.adapter_init,
+        output_dir=args.output_dir,
+        precision_mode=args.precision_mode,
+        smoke_test=args.smoke_test,
+    )
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()

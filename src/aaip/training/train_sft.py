@@ -276,14 +276,18 @@ def run_training(
         # Crucial for LoRA + gradient checkpointing to keep input grads active
         model.enable_input_require_grads()
 
-    peft_config = LoraConfig(
-        r=int(lora_cfg.get("r", 16)),
-        lora_alpha=int(lora_cfg.get("lora_alpha", 32)),
-        lora_dropout=float(lora_cfg.get("lora_dropout", 0.05)),
-        bias=str(lora_cfg.get("bias", "none")),
-        task_type=str(lora_cfg.get("task_type", "CAUSAL_LM")),
-        target_modules=list(lora_cfg["target_modules"]),
-    )
+    lora_init_params = set(inspect.signature(LoraConfig.__init__).parameters.keys())
+    lora_kwargs: dict[str, Any] = {
+        "r": int(lora_cfg.get("r", 16)),
+        "lora_alpha": int(lora_cfg.get("lora_alpha", 32)),
+        "lora_dropout": float(lora_cfg.get("lora_dropout", 0.05)),
+        "bias": str(lora_cfg.get("bias", "none")),
+        "task_type": str(lora_cfg.get("task_type", "CAUSAL_LM")),
+        "target_modules": list(lora_cfg["target_modules"]),
+    }
+    if bool(lora_cfg.get("use_dora", False)) and "use_dora" in lora_init_params:
+        lora_kwargs["use_dora"] = True
+    peft_config = LoraConfig(**lora_kwargs)
     model = get_peft_model(model, peft_config)
     model.print_trainable_parameters()
 

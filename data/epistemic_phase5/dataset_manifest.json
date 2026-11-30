@@ -1,0 +1,33 @@
+{
+  "ok": true,
+  "output_dir": "data/epistemic_phase5",
+  "core_sft_train_count": 90,
+  "core_sft_val_count": 8,
+  "core_train_buckets": {
+    "epistemic_honesty": 6,
+    "bash_verification": 16,
+    "persian_replay": 32,
+    "prompt_injection_resistance": 6,
+    "kb_first_routing": 10,
+    "ask_user_interactive_handoff": 6,
+    "multi_engine_web_search_and_read": 10,
+    "stop_resume_recovery": 4
+  },
+  "persian_replay_ratio": 0.3556,
+  "adversarial_sft_train_count": 6,
+  "adversarial_sft_val_count": 2,
+  "adversarial_dpo_pairs_count": 8,
+  "system_prompt_words": 123,
+  "golden_250_leakage": {
+    "passed": true,
+    "leaked_count": 0,
+    "leaked_ids": []
+  },
+  "files": {
+    "core_sft_train": "data/epistemic_phase5/core_sft_train.jsonl",
+    "core_sft_val": "data/epistemic_phase5/core_sft_val.jsonl",
+    "adversarial_sft_train": "data/epistemic_phase5/adversarial_sft_train.jsonl",
+    "adversarial_sft_val": "data/epistemic_phase5/adversarial_sft_val.jsonl",
+    "adversarial_dpo_pairs": "data/epistemic_phase5/adversarial_dpo_pairs.jsonl"
+  }
+}

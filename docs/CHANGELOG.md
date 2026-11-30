@@ -370,6 +370,23 @@
   - نصب و تست هر ۴ گارد حیاتی خانواده Qwen3: (۱) تلاش مجدد خودکار در توقف خالی بعد از `</think>`، (۲) تزریق `<tool_response>{"status": "stopped_by_user"}</tool_response>` هنگام `CancelledError` دکمه Stop، (۳) بازیابی تمیز از برش JSON بدون کرش، (۴) فشرده‌سازی خودکار `<tool_response>`های حجیم مراحل ۱ تا ۴ پس از گام ۸.
 - **دابل‌چک با مثال نقض:** ۶ تست جامع جدید در `tests/test_epistemic_phase3_vault_and_phase4_loop.py` (شامل کشف و رفع رقیق‌شدن امتیاز کسینوسی در مخزن تک‌کارته برای پاس‌شدن آستانه Short-Circuit >0.85!) — مجموع کل: **۱۴۰ از ۱۴۰ تست `pytest`** + `node --check` + `SECURITY_SCAN_OK` پاس و پوش شد.
 
+---
+
+## دوره ۲۱ — تکمیل کامل **فاز ۵ (دیتاست یکپارچه ۸ مهارته و تقطیر پرامپت)**، **زیرساخت آموزش فاز ۶ و ۷ (`DoRA r=8` + `DPO ref_model=None` + نوت‌بوک خصوصی Colab T4 + خروجی ۳۲-بیت GGUF-LoRA)** و **فازهای ۸ و ۹ (موتور کشف دوقلو ۶ گامه، داور جابه‌جا-میانگین‌گیر، ممیزی `<v_quote>` و گیت آنلاک)**
+- **تاریخ:** ۲۰۲۶-۱۱-۳۰
+- **فاز ۵ — دیتاست یکپارچه معرفتی و تقطیر پرامپت (`src/aaip/data/epistemic_dataset_builder.py` + `data/epistemic_phase5/`):**
+  - تقطیر پرامپت سیستم هسته به ۱۲۳ واژه (~۲۱۰ توکن، بسیار کمتر از سقف ۳۰۰ توکن مثال نقض #۸).
+  - ساخت و اعتبارسنجی ۱۰۰٪ دیتاست ۸ مهارته هسته (`core_sft_train.jsonl`: ۹۰ رکورد با **۳۵.۵۶٪ Replay فارسی** ضد فراموشی، `core_sft_val.jsonl`: ۸ رکورد) با اجرای زنده تمام مثال‌های `bash` (از جمله خوداصلاحی `exit_code != 0`) در سندباکس واقعی فاز ۱، تطابق ۱۰۰٪ با قرارداد یخ‌زده فاز ۰ (`allow_commit=False` — صفر نشت `kb_commit_discovery`) و **۰٪ نشت در بنچمارک Golden-250**.
+  - ساخت دیتاست نقادی خصمانه و جفت‌های ترجیحی DPO (`adversarial_sft_train.jsonl`، `adversarial_sft_val.jsonl`، `adversarial_dpo_pairs.jsonl`) برای فاز ۷.
+- **زیرساخت GPU فاز ۶ و فاز ۷ (آماده اجرا به محض باز شدن سهمیه Colab T4):**
+  - افزودن پشتیبانی نسخه-امن `use_dora: true` در `src/aaip/training/train_sft.py` + پیکربندی‌های `configs/phase6_epistemic_core.yaml` (LoRA r=16 ادغام fp32 با ۰ MB حجم اضافه) و `configs/phase7_adversarial_dora.yaml` (`Adversarial-DoRA r=8` ادغام‌نشده ~۲.۵ تا ۶.۵ MB).
+  - پیاده‌سازی `src/aaip/training/train_dpo.py` با DPO بدون مصرف VRAM اضافی (`ref_model=None` از طریق `disable_adapter()`) + تابع `export_gguf_lora_adapter()` برای تبدیل آداپتور به فرمت ۳۲-بیت `llama.cpp` GGUF LoRA (`--lora`).
+  - ساخت نوت‌بوک آماده و **۱۰۰٪ خصوصی (`private=True`)** در `notebooks/epistemic_phase6_phase7_colab_t4.ipynb` (شروع مستقیم از مدل فارسی تاییدشده `AAIP-Qwen2.5-0.5B-v1` در Google Drive).
+- **فاز ۸ و ۹ — موتور کشف دوقلو ۶ گامه و گیت آنلاک نهایی (`src/aaip/discovery/orchestrator.py`):**
+  - پیاده‌سازی کامل هر ۶ گام: **گام ۰** کش میان‌بُر (`score > 0.85` و `is_valid`)، **گام‌های ۱ تا ۳** مناظره فقط-خواندنی Mirror 1 و Mirror 2 با قوانین توقف قطعی (پذیرش صادقانه، کاهش بازده شواهد جدید، سقف ۳ راند)، **گام ۴** راستی‌آزمایی قطعی زیررشته `<v_quote>` در برابر خروجی خام ابزارها، **گام ۵** داور جابه‌جا-میانگین‌گیر (`Swap-Averaged Arbiter`) برای حذف کامل سوگیری ترتیب جایگاه A/B، و **گام ۶** فیلتر ارزش معرفتی + دروازه انحصاری `kb_commit_discovery` در حالت `dry_run=True` (فاز ۸) و `dry_run=False` (فاز ۹).
+- **دابل‌چک با مثال نقض:** ۶ تست جامع جدید در `tests/test_epistemic_phase5_and_training.py` و `tests/test_epistemic_phase8_discovery_and_phase9_unlock.py` (شامل خنثی‌سازی سوگیری +۰.۱۲ جایگاه A، اثبات زنده `0.1+0.2 != 0.3` در `bash` -> ثبت زنده -> Short-Circuit Cache Hit با امتیاز >۰.۸۵ و ۰ فراخوانی آینه، و مسدودسازی ۱۰۰٪ نقل‌قول جعلی `<v_quote>`) — مجموع کل: **۱۴۶ از ۱۴۶ تست `pytest`** + `node --check` + `compileall` + `SECURITY_SCAN_OK` پاس و به `origin/main` پوش شد.
+
+
 
 
 
