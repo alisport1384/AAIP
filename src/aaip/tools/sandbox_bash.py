@@ -90,9 +90,33 @@ def _truncate_stream(text: str, limit: int) -> str:
     return f"{text[:half]}\n...[TRUNCATED {len(text) - limit} CHARS]...\n{text[-half:]}"
 
 
+def _count_current_uid_threads() -> int:
+    """Best-effort count of live threads owned by current UID (for safe RLIMIT_NPROC headroom)."""
+    try:
+        uid = os.getuid()
+        total = 0
+        proc_root = Path("/proc")
+        if proc_root.is_dir():
+            for entry in proc_root.iterdir():
+                if not entry.name.isdigit():
+                    continue
+                try:
+                    if entry.stat().st_uid == uid:
+                        task_dir = entry / "task"
+                        total += sum(1 for _ in task_dir.iterdir()) if task_dir.is_dir() else 1
+                except OSError:
+                    continue
+        return total
+    except Exception:
+        return 0
+
+
 def _make_rlimit_preexec(timeout_sec: float) -> Any:
     """Create a preexec_fn that applies strict POSIX resource limits & new session."""
     cpu_limit = max(2, int(timeout_sec) + 1)
+    # Linux RLIMIT_NPROC is per-UID across all host/container threads (e.g. VS Code / Jupyter in Codespaces).
+    # Leave SANDBOX_MAX_PROCS headroom above active UID threads so fork-bombs are blocked without false EAGAIN!
+    nproc_target = max(SANDBOX_MAX_PROCS, _count_current_uid_threads() + SANDBOX_MAX_PROCS)
 
     def _apply() -> None:
         os.setsid()
@@ -108,14 +132,14 @@ def _make_rlimit_preexec(timeout_sec: float) -> Any:
                 resource.setrlimit(res_const, (target, target))
             except (OSError, ValueError):
                 pass
-        # Cap child processes (anti fork-bomb) safely without breaking when existing user procs > 64
+        # Cap child processes (anti fork-bomb) safely with per-UID headroom
         try:
             soft, hard = resource.getrlimit(resource.RLIMIT_NPROC)
-            if soft in (-1, resource.RLIM_INFINITY) or soft > SANDBOX_MAX_PROCS:
+            if soft in (-1, resource.RLIM_INFINITY) or soft > nproc_target:
                 target = (
-                    SANDBOX_MAX_PROCS
+                    nproc_target
                     if hard in (-1, resource.RLIM_INFINITY)
-                    else min(SANDBOX_MAX_PROCS, hard)
+                    else min(nproc_target, hard)
                 )
                 resource.setrlimit(resource.RLIMIT_NPROC, (target, target))
         except (OSError, ValueError):
@@ -165,24 +189,20 @@ def probe_sandbox_mode(*, force_refresh: bool = False) -> SandboxProbeResult:
         )
         return _CACHED_PROBE
 
-    # Test real namespace creation (Docker/HF Spaces often block CLONE_NEWUSER)
+    # Test real namespace creation WITH the exact same rlimit preexec used at runtime
     try:
         test_cmd = _build_bwrap_cmd(bwrap_bin, "echo bwrap_ok")
-        proc = subprocess.run(
-            test_cmd,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            timeout=5,
+        rc, out, err, _ = _run_with_process_group_timeout(
+            test_cmd, cwd=None, env=None, timeout_sec=5.0
         )
-        if proc.returncode == 0 and "bwrap_ok" in proc.stdout:
+        if rc == 0 and "bwrap_ok" in out:
             _CACHED_PROBE = SandboxProbeResult(
                 mode="bubblewrap",
                 bwrap_path=bwrap_bin,
                 reason="Kernel user namespaces active; using native 88 KB Bubblewrap sandbox.",
             )
             return _CACHED_PROBE
-        reason = (proc.stderr or proc.stdout or "bwrap probe failed").strip()[:200]
+        reason = (err or out or "bwrap probe failed").strip()[:200]
     except Exception as exc:
         reason = f"bwrap probe error: {exc}"
 
@@ -266,20 +286,28 @@ def run_safe_bash(
         reason="forced_fallback",
     )
 
-    # Tier 1: Native Bubblewrap kernel namespace isolation
+    # Tier 1: Native Bubblewrap kernel namespace isolation (with automatic Tier-2 fallback on namespace EAGAIN/EPERM)
     if probe.mode == "bubblewrap" and probe.bwrap_path:
         argv = _build_bwrap_cmd(probe.bwrap_path, command)
         rc, out, err, timed_out = _run_with_process_group_timeout(
             argv, cwd=None, env=None, timeout_sec=timeout_sec
         )
-        return {
-            "exit_code": rc,
-            "stdout": _truncate_stream(out, MAX_STDOUT_CHARS),
-            "stderr": _truncate_stream(err, MAX_STDERR_CHARS),
-            "sandbox_mode": "bubblewrap",
-            "timed_out": timed_out,
-            "elapsed_ms": round((time.monotonic() - t0) * 1000.0, 2),
-        }
+        if not (rc != 0 and "bwrap:" in err and any(k in err for k in ("namespace", "Operation not permitted", "Permission denied", "Resource temporarily unavailable"))):
+            return {
+                "exit_code": rc,
+                "stdout": _truncate_stream(out, MAX_STDOUT_CHARS),
+                "stderr": _truncate_stream(err, MAX_STDERR_CHARS),
+                "sandbox_mode": "bubblewrap",
+                "timed_out": timed_out,
+                "elapsed_ms": round((time.monotonic() - t0) * 1000.0, 2),
+            }
+        # Runtime namespace denial (e.g. Docker / Codespaces thread spike) -> seamlessly fall back to Tier 2!
+        global _CACHED_PROBE
+        _CACHED_PROBE = SandboxProbeResult(
+            mode="restricted_subprocess",
+            bwrap_path=probe.bwrap_path,
+            reason=f"Bubblewrap failed at runtime ({err.strip()[:160]}); switched to restricted_subprocess.",
+        )
 
     # Tier 2: Restricted offline subprocess (Docker / HF Spaces / 32-bit compatible)
     if _BLOCKED_NETWORK_OR_HOST_RE.search(command):

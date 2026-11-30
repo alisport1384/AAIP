@@ -189,6 +189,35 @@ def test_phase1_sandbox_blocks_network_and_interactive_hangs() -> None:
     assert res_interactive["elapsed_ms"] < 3500
 
 
+def test_phase1_sandbox_runtime_bwrap_namespace_eagain_auto_fallback(monkeypatch) -> None:
+    """Regression test for Codespaces/Docker: if bwrap fails with namespace EAGAIN, fall back to Tier 2."""
+    import aaip.tools.sandbox_bash as sb
+
+    orig_probe = sb._CACHED_PROBE
+    orig_runner = sb._run_with_process_group_timeout
+    calls = {"n": 0}
+
+    def fake_runner(argv, *, cwd, env, timeout_sec):
+        calls["n"] += 1
+        if argv and argv[0] == "/fake/bwrap":
+            return (1, "", "bwrap: Creating new namespace failed: Resource temporarily unavailable\n", False)
+        return orig_runner(argv, cwd=cwd, env=env, timeout_sec=timeout_sec)
+
+    try:
+        sb._CACHED_PROBE = sb.SandboxProbeResult(
+            mode="bubblewrap", bwrap_path="/fake/bwrap", reason="simulated_codespaces"
+        )
+        monkeypatch.setattr(sb, "_run_with_process_group_timeout", fake_runner)
+        res = sb.run_safe_bash("python3 -c 'print(6*7)'")
+        assert res["exit_code"] == 0, res
+        assert res["stdout"].strip() == "42"
+        assert res["sandbox_mode"] == "restricted_subprocess"
+        assert calls["n"] == 2
+    finally:
+        sb._CACHED_PROBE = orig_probe
+
+
+
 def test_phase1_sandbox_timeout_truncation_and_ephemeral_workspace() -> None:
     # Counterexample 4: Runaway command killed cleanly via process-group timeout
     res_to = run_safe_bash("sleep 20", timeout_sec=1.0)
