@@ -17,7 +17,7 @@ project:
 
 model:
   base_model_id: Qwen/Qwen2.5-0.5B-Instruct
-  max_seq_length: 1024
+  max_seq_length: 1536
 
 lora:
   r: 8

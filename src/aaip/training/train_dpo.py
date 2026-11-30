@@ -106,18 +106,24 @@ def _format_chatml_prompt_and_response(
 
 
 def _sequence_logprob(model: Any, input_ids: Any, labels: Any) -> Any:
-    """Compute sum of token log-probabilities over non-masked (`!= -100`) assistant tokens."""
-    import torch
+    """Compute exact sum of token log-probabilities over non-masked (`!= -100`) assistant tokens.
+
+    Uses fused `-F.cross_entropy(..., ignore_index=-100, reduction="sum")` instead of materializing
+    a separate `[B, T, 151936]` `log_softmax` tensor (saves ~330 MB RAM per pass on 0.5B CPU!).
+    """
     import torch.nn.functional as F
 
     outputs = model(input_ids=input_ids)
-    logits = outputs.logits[:, :-1, :].float()
+    shift_logits = outputs.logits[:, :-1, :].float()
     shift_labels = labels[:, 1:]
-    mask = shift_labels != -100
-    safe_labels = shift_labels.clamp(min=0)
-    log_probs = F.log_softmax(logits, dim=-1)
-    token_logps = torch.gather(log_probs, dim=-1, index=safe_labels.unsqueeze(-1)).squeeze(-1)
-    return (token_logps * mask.float()).sum(dim=-1)
+    vocab = shift_logits.shape[-1]
+    nll = F.cross_entropy(
+        shift_logits.reshape(-1, vocab),
+        shift_labels.reshape(-1),
+        ignore_index=-100,
+        reduction="sum",
+    )
+    return (-nll).unsqueeze(0)
 
 
 def run_dpo_training(
@@ -160,7 +166,8 @@ def run_dpo_training(
 
         n_threads = max(1, os.cpu_count() or 2)
         torch.set_num_threads(n_threads)
-        print(f"[AAIP] DPO CPU mode tuned: threads={n_threads}, dtype=float32")
+        max_length = min(max_length, 768)
+        print(f"[AAIP] DPO CPU mode tuned: threads={n_threads}, dtype=float32, max_length={max_length}", flush=True)
     device = torch.device("cpu" if plan.use_cpu else "cuda")
 
     tokenizer = AutoTokenizer.from_pretrained(base_model_id, use_fast=True)
@@ -187,9 +194,17 @@ def run_dpo_training(
             "task_type": str(lora_cfg.get("task_type", "CAUSAL_LM")),
             "target_modules": list(lora_cfg["target_modules"]),
         }
-        if bool(lora_cfg.get("use_dora", True)) and "use_dora" in lora_init_params:
+        if bool(lora_cfg.get("use_dora", False)) and "use_dora" in lora_init_params:
             lora_kwargs["use_dora"] = True
         model = get_peft_model(base_model, LoraConfig(**lora_kwargs))
+
+    if plan.use_cpu:
+        # Keep peak RAM < 3 GB on Codespaces/Colab CPU (prevents Linux OOM SIGTERM: 15!)
+        try:
+            model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
+            model.enable_input_require_grads()
+        except Exception:
+            pass
 
     model.to(device)
     model.train()
@@ -206,13 +221,15 @@ def run_dpo_training(
         weight_decay=0.01,
     )
 
+    import gc
+
     step_losses: list[float] = []
     step_accs: list[float] = []
     step_margins: list[float] = []
 
     optimizer.zero_grad()
     global_step = 0
-    for _epoch in range(epochs):
+    for ep in range(1, epochs + 1):
         for idx, row in enumerate(pairs, start=1):
             c_ids, c_labels = _format_chatml_prompt_and_response(
                 tokenizer, row["prompt"], row["chosen"], max_length
@@ -230,17 +247,45 @@ def run_dpo_training(
                 ref_c = _sequence_logprob(model, c_in, c_lb)
                 ref_r = _sequence_logprob(model, r_in, r_lb)
 
-            # Policy log-probs with active Adversarial-DoRA adapter
-            pi_c = _sequence_logprob(model, c_in, c_lb)
-            pi_r = _sequence_logprob(model, r_in, r_lb)
+            if plan.use_cpu:
+                # Exact chain-rule split chosen/rejected backward: mathematically identical DPO gradients
+                # while never holding TWO 151k-vocab fp32 lm_head backward graphs in RAM simultaneously!
+                with torch.no_grad():
+                    pi_c_det = _sequence_logprob(model, c_in, c_lb)
+                    pi_r_det = _sequence_logprob(model, r_in, r_lb)
+                    loss_val, margin, acc = compute_dpo_loss(pi_c_det, pi_r_det, ref_c, ref_r, beta=beta)
+                    raw_margin = float(((pi_c_det - ref_c) - (pi_r_det - ref_r)).mean().item())
+                    # dL/d(pi_c) = -beta * sigmoid(-beta * raw_margin); dL/d(pi_r) = +beta * sigmoid(-beta * raw_margin)
+                    grad_w = -beta * (1.0 / (1.0 + math.exp(max(-50.0, min(50.0, beta * raw_margin)))))
 
-            loss, margin, acc = compute_dpo_loss(pi_c, pi_r, ref_c, ref_r, beta=beta)
-            (loss / grad_accum).backward()
+                pi_c = _sequence_logprob(model, c_in, c_lb)
+                ((grad_w / grad_accum) * pi_c.mean()).backward()
+                del pi_c
 
-            step_losses.append(float(loss.detach().item()))
+                pi_r = _sequence_logprob(model, r_in, r_lb)
+                (((-grad_w) / grad_accum) * pi_r.mean()).backward()
+                del pi_r
+
+                loss_scalar = float(loss_val.detach().item())
+            else:
+                # Policy log-probs with active Adversarial adapter (GPU path)
+                pi_c = _sequence_logprob(model, c_in, c_lb)
+                pi_r = _sequence_logprob(model, r_in, r_lb)
+                loss, margin, acc = compute_dpo_loss(pi_c, pi_r, ref_c, ref_r, beta=beta)
+                (loss / grad_accum).backward()
+                loss_scalar = float(loss.detach().item())
+                del pi_c, pi_r, loss
+
+            step_losses.append(loss_scalar)
             step_margins.append(margin)
             step_accs.append(acc)
+            print(
+                f"[AAIP-DPO] epoch {ep}/{epochs} pair {idx}/{len(pairs)} "
+                f"loss={loss_scalar:.4f} margin={margin:.3f} acc={acc:.0f}",
+                flush=True,
+            )
 
+            del c_in, c_lb, r_in, r_lb, ref_c, ref_r
             if idx % grad_accum == 0 or idx == len(pairs):
                 torch.nn.utils.clip_grad_norm_(
                     [p for p in model.parameters() if p.requires_grad], max_norm=1.0
@@ -248,6 +293,8 @@ def run_dpo_training(
                 optimizer.step()
                 optimizer.zero_grad()
                 global_step += 1
+                if plan.use_cpu:
+                    gc.collect()
 
     model.save_pretrained(str(resolved_out))
     tokenizer.save_pretrained(str(resolved_out))
