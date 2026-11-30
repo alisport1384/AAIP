@@ -429,7 +429,7 @@ def _generate_via_openai_endpoint(
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=90) as resp:
+        with urllib.request.urlopen(req, timeout=180) as resp:
             raw = json.loads(resp.read().decode("utf-8", errors="replace"))
         msg = (raw.get("choices") or [{}])[0].get("message") or {}
         preds[it["id"]] = {"output": msg.get("content") or "", "tool_calls": msg.get("tool_calls")}

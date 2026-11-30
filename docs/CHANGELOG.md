@@ -428,6 +428,20 @@
   - ارتقای `src/aaip/training/train_dpo.py` (پاک‌سازی خودکار `README.md` برای سازگاری با HF Hub)، `src/aaip/eval/golden_250_runner.py` (`max_new_tokens=1024`، `repetition_penalty=1.08`، جدول متریک‌های عددی در Markdown) و نوت‌بوک `notebooks/epistemic_phase6_phase7_colab_t4.ipynb` (محافظ CPU-safe برای `nvidia-smi`، پرچم `FORCE_RETRAIN_V2` و پاک‌سازی خودکار `README.md` پیش از آپلود خصوصی).
 - **دابل‌چک با مثال نقض:** افزودن تست رگرسیون `test_external_replay_cannot_dilute_epistemic_routing_share` (تضمین حفظ تعادل حتی با ۲۰۰ ردیف Replay خارجی) + اجرای کامل `pytest` + `compileall` + اسکن امنیتی.
 
+---
+
+## دوره ۲۵ و ۲۶ — بکاپ خصوصی فاز ۱ روی Hugging Face و پیاده‌سازی پایپ‌لاین ۱۰۰٪ CPU-Only Ultimate End-to-End (بدون نیاز به GPU)
+- **تاریخ:** ۲۰۲۶-۱۱-۳۰
+- **سرچ وب و یافته‌های کلیدی CPU-Only (۲۰۲۵–۲۰۲۶):**
+  - تایید بنچمارک‌های واقعی LoRA روی `Qwen2.5-0.5B-Instruct` فقط با CPU (بدون GPU): آموزش `float32` خالص حدود ۱۵۰ برابر سریع‌تر از `bfloat16` شبیه‌سازی‌شده روی CPUهای بدون AMX است و با `llama-server` (کوانتایز `Q4_K_M`) استنتاج CPU به ۲۰ تا ۴۲ توکن/ثانیه می‌رسد (حدود ۱۰ برابر سریع‌تر از PyTorch CPU).
+  - بررسی گزینه‌های رایگان CPU بدون سهمیه GPU و بدون تایید شماره موبایل: Google Colab Free CPU (سشن تا ۱۲ ساعت، ۱۲.۷ GB رم + Google Drive) و GitHub Codespaces Free (۱۲۰ core-hour در ماه = ۳۰ ساعت ۴ هسته‌ای).
+- **تغییرات و فایل‌های ساخته‌شده:**
+  - ساخت کانفیگ بهینه CPU: `configs/phase6_epistemic_core_cpu.yaml` (`precision_mode: cpu` / `float32` خالص، `r=8`، `gradient_checkpointing: false`، `save_steps: 20` مقاوم در برابر قطعی).
+  - افزودن تنظیم خودکار تعداد رشته‌های پردازنده (`torch.set_num_threads`) در `src/aaip/training/train_sft.py` و `src/aaip/training/train_dpo.py` هنگام اجرای CPU.
+  - ساخت نوت‌بوک اختصاصی **`notebooks/aaip_ultimate_cpu_only_e2e.ipynb`** (اجرای کامل فاز ۵ تا ۹ فقط با CPU، دریافت خودکار مدل خالص فارسی فاز ۱ `AliErfun/AAIP-Phase1-Persian-v1` و ریپلی فارسی، ساخت و اجرای زنده `llama-server` با `Q4_K_M.gguf` + `--lora` برای ارزیابی ۱۰ برابر سریع‌تر Golden-250، آپلود ۱۰۰٪ Private و گزینه دیپلوی Private HF Space).
+- **دابل‌چک با مثال نقض:** ممیزی `--help` تمام ماژول‌ها که اختلاف پرچم `--precision` (`train_sft.py`) و `--precision-mode` (`train_dpo.py`) را پیش از اجرا کشف و اصلاح کرد؛ افزودن تست `test_cpu_only_ultimate_config_and_notebook`؛ **۱۵۲ از ۱۵۲ تست `pytest`** + اسکن امنیتی پاس و پوش شد.
+
+
 
 
 

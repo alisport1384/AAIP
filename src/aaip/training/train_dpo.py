@@ -155,6 +155,12 @@ def run_dpo_training(
     max_length = 512 if smoke_test else int(dpo_cfg.get("max_length", 1536))
 
     plan = resolve_precision_plan(mode=precision_mode or "auto")
+    if plan.use_cpu:
+        import os
+
+        n_threads = max(1, os.cpu_count() or 2)
+        torch.set_num_threads(n_threads)
+        print(f"[AAIP] DPO CPU mode tuned: threads={n_threads}, dtype=float32")
     device = torch.device("cpu" if plan.use_cpu else "cuda")
 
     tokenizer = AutoTokenizer.from_pretrained(base_model_id, use_fast=True)

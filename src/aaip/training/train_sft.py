@@ -234,6 +234,12 @@ def run_training(
     resolved_precision = precision_mode or str(train_cfg.get("precision_mode", "auto"))
 
     plan = resolve_precision_plan(mode=resolved_precision)
+    if plan.use_cpu:
+        import os
+
+        n_threads = max(1, os.cpu_count() or 2)
+        torch.set_num_threads(n_threads)
+        print(f"[AAIP] CPU mode tuned: threads={n_threads}, dtype=float32 (zero emulated bf16 overhead)")
     print(f"[AAIP] Precision plan: {plan}")
 
     tokenizer = AutoTokenizer.from_pretrained(base_model_id, use_fast=True)

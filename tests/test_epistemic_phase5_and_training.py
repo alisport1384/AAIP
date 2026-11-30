@@ -175,3 +175,23 @@ def test_external_replay_cannot_dilute_epistemic_routing_share(tmp_path: Path) -
     assert rep["core_train_buckets"]["false_premise_refutation"] >= 8
     assert rep["core_train_buckets"]["true_premise_optimization"] >= 6
 
+
+def test_cpu_only_ultimate_config_and_notebook() -> None:
+    cpu_cfg = yaml.safe_load(Path("configs/phase6_epistemic_core_cpu.yaml").read_text(encoding="utf-8"))
+    assert cpu_cfg["project"]["private_hf"] is True
+    assert cpu_cfg["training"]["precision_mode"] == "cpu"
+    assert cpu_cfg["training"]["gradient_checkpointing"] is False
+    assert cpu_cfg["lora"]["r"] == 8
+    assert cpu_cfg["lora"]["use_dora"] is False
+
+    nb = json.loads(Path("notebooks/aaip_ultimate_cpu_only_e2e.ipynb").read_text(encoding="utf-8"))
+    all_src = "\n".join("".join(c.get("source", [])) for c in nb["cells"])
+    assert "configs/phase6_epistemic_core_cpu.yaml" in all_src
+    assert "'--precision', 'cpu'" in all_src
+    assert "'--precision-mode', 'cpu'" in all_src
+    assert "llama-server" in all_src
+    assert "--llm-base-url" in all_src
+    assert "private=True" in all_src
+    assert "nvidia-smi" not in all_src
+
+

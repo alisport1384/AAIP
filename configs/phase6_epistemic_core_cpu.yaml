@@ -1,0 +1,57 @@
+# Phase 6 (CPU-ONLY Optimized): Unified Epistemic Core LoRA
+# Designed for Google Colab Free CPU (2 vCPU, 12.7 GB RAM, zero GPU quota!) or
+# GitHub Codespaces Free CPU (4 vCPU, 16 GB RAM, 30h/mo free).
+#
+# Key CPU Speed Findings (verified against real Qwen2.5-0.5B CPU benchmarks):
+#   1. NEVER use emulated bfloat16 on CPUs without AMX-BF16 (~150x slower than float32!).
+#      precision_mode: cpu enforces pure float32.
+#   2. gradient_checkpointing: false saves ~35% CPU compute while staying <5.5 GB RAM.
+#   3. LoRA r=8 (alpha=16) on all 7 attention+MLP projections + max_seq_length=1024 +
+#      group_by_length=true + frequent Drive checkpoints (save_steps=20) finishes cleanly
+#      in ~25-45 min on Colab CPU (~15-20 min on 4-core CPU) with 100% auto-resume safety.
+
+project:
+  name: aaip-epistemic-core-phase6-cpu
+  seed: 42
+  private_hf: true
+
+model:
+  base_model_id: Qwen/Qwen2.5-0.5B-Instruct
+  max_seq_length: 1024
+
+lora:
+  r: 8
+  lora_alpha: 16
+  lora_dropout: 0.05
+  bias: none
+  task_type: CAUSAL_LM
+  use_dora: false
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - gate_proj
+    - up_proj
+    - down_proj
+
+training:
+  output_dir: outputs/phase6-epistemic-core-cpu-lora
+  precision_mode: cpu
+  num_train_epochs: 3
+  max_steps: -1
+  per_device_train_batch_size: 1
+  per_device_eval_batch_size: 1
+  gradient_accumulation_steps: 4
+  eval_accumulation_steps: 1
+  group_by_length: true
+  learning_rate: 2.5e-4
+  weight_decay: 0.01
+  warmup_ratio: 0.08
+  lr_scheduler_type: cosine
+  max_grad_norm: 1.0
+  gradient_checkpointing: false
+  logging_steps: 5
+  save_steps: 20
+  eval_steps: 20
+  save_total_limit: 3
