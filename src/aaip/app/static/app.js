@@ -755,6 +755,13 @@
       case "answer":
         card.appendAnswer(data.delta || "");
         break;
+      case "ask_user": {
+        const opts = Array.isArray(data.options)
+          ? "\n" + data.options.map((o, idx) => `${toFaDigits(idx + 1)}. ${o}`).join("\n")
+          : "";
+        card.appendAnswer(`\n**نیاز به انتخاب شما:** ${data.question || ""}${opts}`);
+        break;
+      }
       case "done":
         state.activeSessionId = data.session_id;
         if (data.title) el.activeSessionTitle.textContent = data.title;

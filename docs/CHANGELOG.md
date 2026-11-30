@@ -359,6 +359,18 @@
     - `src/aaip/web/reader_gateway.py` (سد SSRF در درخواست و تمام ریدایرکت‌ها + خوانش HTML و PDF + فیلتر `BM25` Fit-Markdown با سقف ۶,۰۰۰ کاراکتر + قرنطینه ضدتزریق `<untrusted_web_content>`)
 - **دابل‌چک با مثال نقض:** ۱۱ تست نفوذ و مثال نقض جدید (`tests/test_epistemic_phase0_and_phase1.py` و `tests/test_epistemic_phase2_search_and_reader.py`) — مجموع کل: **۱۳۴ از ۱۳۴ تست `pytest`** پاس شد؛ `compileall` و `SECURITY_SCAN_OK` تایید و پوش به `origin/main`.
 
+---
+
+## دوره ۲۰ — تکمیل کامل **فاز ۳ (مخزن خصوصی ۳۲-بیت-امن HF RAG)** و **فاز ۴ (حلقه تداوم نوبت `Stop/Play` و هر ۴ گارد ضدباگ خانواده Qwen)**
+- **تاریخ:** ۲۰۲۶-۱۱-۳۰
+- **فاز ۳ — مخزن دیالکتیکی ۳۲-بیت-امن (`src/aaip/vault/dialectical_vault.py`):**
+  - پیاده‌سازی `DialecticalVault` با هسته استاندارد `SQLite3 FTS5 + Float16 BLOB` (۰ کیلوبایت وابستگی باینری، سازگار کامل با پردازنده ۳۲ بیتی و ۶۴ بیتی، زیر ۴.۵ MB به ازای ۱,۰۰۰ کشف)، کش مقیم RAM در `catalog.json` برای `kb_list_categories()`، جستجوی هیبریدی `kb_query` با پشتیبانی آستانه Short-Circuit (`score > 0.85` و بررسی `valid_until`)، حالت آزمایشی `dry_run`، و صف تک‌نویسنده `VaultCommitQueue` + همگام‌ساز دسته‌ای `CommitScheduler(private=True)` به دیتاست خصوصی Hugging Face.
+- **فاز ۴ — حلقه تداوم نوبت (`src/aaip/inference/agent_loop.py` + `src/aaip/app/static/app.js`):**
+  - پیاده‌سازی `run_epistemic_agent_turn` (تا ۱۵ گام، اجرای موازی ابزارها با `asyncio.gather`، جداسازی فیزیکی `ReadOnlyToolDispatcher` با `allow_commit=False` و توقف ارادی `ask_user` + نمایش گزینه‌های `ask_user` در فرانت‌اند در کنار دکمه `Stop/Play` با `AbortController`).
+  - نصب و تست هر ۴ گارد حیاتی خانواده Qwen3: (۱) تلاش مجدد خودکار در توقف خالی بعد از `</think>`، (۲) تزریق `<tool_response>{"status": "stopped_by_user"}</tool_response>` هنگام `CancelledError` دکمه Stop، (۳) بازیابی تمیز از برش JSON بدون کرش، (۴) فشرده‌سازی خودکار `<tool_response>`های حجیم مراحل ۱ تا ۴ پس از گام ۸.
+- **دابل‌چک با مثال نقض:** ۶ تست جامع جدید در `tests/test_epistemic_phase3_vault_and_phase4_loop.py` (شامل کشف و رفع رقیق‌شدن امتیاز کسینوسی در مخزن تک‌کارته برای پاس‌شدن آستانه Short-Circuit >0.85!) — مجموع کل: **۱۴۰ از ۱۴۰ تست `pytest`** + `node --check` + `SECURITY_SCAN_OK` پاس و پوش شد.
+
+
 
 
 
