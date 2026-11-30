@@ -34,12 +34,16 @@
         <span>گفتگوی جدید</span>
       </button>
 
-      <!-- Sidebar Tabs: Chats vs RAG Documents -->
+      <!-- Sidebar Tabs: Chats vs RAG Documents vs Private 32-Bit Vault -->
       <div class="sidebar-tabs" role="tablist">
         <button class="tab-btn active" data-tab="chats" role="tab" aria-selected="true">گفتگوها</button>
         <button class="tab-btn" data-tab="rag" role="tab" aria-selected="false">
           اسناد RAG
           <span class="badge-count" id="ragDocCountBadge">۰</span>
+        </button>
+        <button class="tab-btn" data-tab="vault" role="tab" aria-selected="false">
+          مخزن کشف
+          <span class="badge-count" id="vaultCardCountBadge">۰</span>
         </button>
       </div>
 
@@ -73,12 +77,27 @@
         </div>
       </section>
 
+      <!-- Private 32-Bit Dialectical Vault Panel (Phase 3 / 8 / 9) -->
+      <section class="sidebar-panel" id="panelVault" aria-label="مخزن خصوصی کشف دوقلو">
+        <div class="rag-stats-bar" id="vaultStatusInfo">
+          <span>معماری: <strong id="vaultArchBits">—</strong></span>
+          <span>کارت‌ها: <strong id="vaultTotalCards">۰</strong></span>
+        </div>
+        <div class="upload-actions" style="padding: 6px 0 10px; display: flex; gap: 6px;">
+          <button type="button" class="btn-secondary btn-sm" id="refreshVaultBtn">بروزرسانی مخزن</button>
+          <button type="button" class="btn-ghost btn-sm" id="runUnlockGateBtn">تست گیت فاز ۹</button>
+        </div>
+        <div class="rag-doc-list" id="vaultCategoryList">
+          <div class="empty-hint">هنوز کارت تاییدشده‌ای در مخزن کشف ثبت نشده است.</div>
+        </div>
+      </section>
+
       <div class="sidebar-footer">
         <button class="btn-ghost btn-sm" id="themeToggleBtn" title="تغییر پوسته روشن/تاریک">
           <span id="themeIcon">☀️</span>
           <span id="themeLabel">پوسته روشن</span>
         </button>
-        <span class="version-tag" dir="ltr">v1.0.0 · 100% Online</span>
+        <span class="version-tag" dir="ltr">v2.0.0 · 32/64-Bit Epistemic</span>
       </div>
     </aside>
 
@@ -101,6 +120,13 @@
         </div>
 
         <div class="tool-toggles" role="group" aria-label="تنظیمات ابزارهای هوشمند">
+          <select class="hops-select" id="epistemicModeSelect" title="حالت موتور اجرا (چت استاندارد / حلقه معرفتی / نقادی DoRA / کشف دوقلو)" aria-label="حالت موتور معرفتی">
+            <option value="standard" selected>⚡ چت کلاسیک AAIP</option>
+            <option value="epistemic_default">🛡️ حلقه معرفتی (۱۵ گامه)</option>
+            <option value="epistemic_disagreement">⚔️ نقادی خصمانه (DoRA)</option>
+            <option value="binary_discovery">🔬 کشف دوقلو (۶ گامه)</option>
+          </select>
+
           <label class="toggle-chip" title="نمایش فرآیند تفکر عمیق قبل از پاسخ نهایی">
             <input type="checkbox" id="toggleThinking" checked />
             <span class="chip-body">🧠 تفکر عمیق</span>

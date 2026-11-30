@@ -44,6 +44,13 @@
     toggleWeb: $("toggleWeb"),
     toggleReconcile: $("toggleReconcile"),
     toggleCalc: $("toggleCalc"),
+    epistemicModeSelect: $("epistemicModeSelect"),
+    vaultCardCountBadge: $("vaultCardCountBadge"),
+    vaultArchBits: $("vaultArchBits"),
+    vaultTotalCards: $("vaultTotalCards"),
+    vaultCategoryList: $("vaultCategoryList"),
+    refreshVaultBtn: $("refreshVaultBtn"),
+    runUnlockGateBtn: $("runUnlockGateBtn"),
     chatFeed: $("chatFeed"),
     welcomeCard: $("welcomeCard"),
     composerForm: $("composerForm"),
@@ -648,7 +655,9 @@
     setStreamingUi(true);
     state.abortController = new AbortController();
 
-    const payload = {
+    const engineMode = el.epistemicModeSelect ? el.epistemicModeSelect.value : "standard";
+    let endpoint = "/api/chat/stream";
+    let payload = {
       session_id: state.activeSessionId,
       message: text,
       mode: el.toggleThinking.checked ? "auto" : "direct",
@@ -660,8 +669,25 @@
       rag_hops: Number(el.ragHopsSelect.value) || 2,
     };
 
+    if (engineMode === "epistemic_default" || engineMode === "epistemic_disagreement") {
+      endpoint = "/api/epistemic/chat/stream";
+      payload = {
+        session_id: state.activeSessionId,
+        message: text,
+        mode: engineMode === "epistemic_disagreement" ? "disagreement" : "default",
+        max_steps: 15,
+      };
+    } else if (engineMode === "binary_discovery") {
+      endpoint = "/api/epistemic/discover/stream";
+      payload = {
+        proposition: text,
+        category_slug: "general/epistemic_discovery",
+        max_rounds: 3,
+      };
+    }
+
     try {
-      const resp = await fetch("/api/chat/stream", {
+      const resp = await fetch(endpoint, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -762,6 +788,30 @@
         card.appendAnswer(`\n**نیاز به انتخاب شما:** ${data.question || ""}${opts}`);
         break;
       }
+      case "discovery_start":
+        card.setMeta(data.dry_run ? "کشف دوقلو (حالت آزمایشی فاز ۸)" : "کشف دوقلو (زنده فاز ۹)");
+        card.appendThinking(`شروع کشف دوقلو برای: ${data.proposition || ""}\n`, false);
+        break;
+      case "discovery_mirror_start":
+        card.appendThinking(`دور ${toFaDigits(data.round || 1)} — اجرای ${data.role === "mirror_2_antithesis" ? "آینه ۲ (منتقد DoRA)" : "آینه ۱ (تز)"}\n`, false);
+        break;
+      case "discovery_mirror_done":
+        card.appendThinking(`پایان ${data.role || ""}${data.conceded ? " (پذیرش صادقانه)" : ""}\n`, false);
+        break;
+      case "discovery_done": {
+        card.appendThinking("جمع‌بندی داور جابه‌جا-میانگین‌گیر و فیلتر ارزش معرفتی تکمیل شد.\n", true);
+        const arb = data.arbiter_summary || {};
+        const cacheBadge = data.cache_hit ? "⚡ پاسخ فوری از کش میان‌بُر (Short-Circuit Cache > 0.85)" : `وضعیت ثبت: \`${data.status || "done"}\``;
+        const evLines = Array.isArray(data.verified_evidence) && data.verified_evidence.length
+          ? "\n\n**شواهد راستی‌آزمایی‌شده (`<v_quote>`):**\n" + data.verified_evidence.map((e) => `- \`${e.source}\`: ${e.v_quote}`).join("\n")
+          : "";
+        const scoreLine = arb.avg_m1_score !== undefined
+          ? `\n\n**داور جابه‌جا-میانگین‌گیر:** آینه ۱ = \`${arb.avg_m1_score}\` | آینه ۲ = \`${arb.avg_m2_score}\` | اعتماد = \`${arb.avg_confidence}\``
+          : "";
+        card.appendAnswer(`${cacheBadge}\n\n${data.winning_conclusion || ""}${evLines}${scoreLine}`);
+        refreshVault();
+        break;
+      }
       case "done":
         state.activeSessionId = data.session_id;
         if (data.title) el.activeSessionTitle.textContent = data.title;
@@ -814,6 +864,9 @@
         });
         $("panelChats").classList.toggle("active", target === "chats");
         $("panelRag").classList.toggle("active", target === "rag");
+        const pv = $("panelVault");
+        if (pv) pv.classList.toggle("active", target === "vault");
+        if (target === "vault") refreshVault();
       });
     });
 
@@ -943,12 +996,64 @@
     });
   }
 
+  // ==================== Private 32-Bit Dialectical Vault ====================
+
+  async function refreshVault() {
+    if (!el.vaultCategoryList) return;
+    try {
+      const [status, cats] = await Promise.all([
+        apiJson("/api/epistemic/status"),
+        apiJson("/api/vault/categories"),
+      ]);
+      const total = Number(cats.total_cards || 0);
+      if (el.vaultCardCountBadge) el.vaultCardCountBadge.textContent = toFaDigits(total);
+      if (el.vaultTotalCards) el.vaultTotalCards.textContent = toFaDigits(total);
+      if (el.vaultArchBits) {
+        el.vaultArchBits.textContent = `${toFaDigits(status.architecture_bits || 64)}-بیت (${status.embedder_mode || "lexical_f16"})`;
+      }
+      const list = Array.isArray(cats.categories) ? cats.categories : [];
+      if (!list.length) {
+        el.vaultCategoryList.innerHTML = `<div class="empty-hint">هنوز کارت تاییدشده‌ای در مخزن کشف ثبت نشده است (${status.discovery_dry_run_default ? "حالت آزمایشی فاز ۸" : "حالت زنده فاز ۹"}).</div>`;
+        return;
+      }
+      el.vaultCategoryList.innerHTML = list
+        .map(
+          (c) => `
+          <div class="doc-item">
+            <div class="doc-info">
+              <div class="doc-title" dir="ltr">${escapeHtml(c.category_slug)}</div>
+              <div class="doc-meta">${toFaDigits(c.card_count)} کارت تاییدشده</div>
+            </div>
+          </div>`
+        )
+        .join("");
+    } catch (_) {
+      /* optional panel */
+    }
+  }
+
+  async function runUnlockGateCheck() {
+    showToast("در حال اجرای آزمون گیت فاز ۹ (قفل فاز ۰ + کشف دوقلو + فایروال نقل‌قول)…");
+    try {
+      const res = await apiJson("/api/epistemic/unlock-gate", { method: "POST" });
+      if (res.ok) {
+        showToast(`✅ گیت فاز ۹ پاس شد! امتیاز کش میان‌بُر: ${res.short_circuit_score}`);
+      } else {
+        showToast("❌ یکی از شروط گیت فاز ۹ پاس نشد.");
+      }
+    } catch (err) {
+      showToast(err.message);
+    }
+  }
+
   // ==================== Boot ====================
 
   async function init() {
     loadPreferences();
     bindEvents();
-    await Promise.all([refreshHealth(), refreshSessions(), refreshDocuments()]);
+    if (el.refreshVaultBtn) el.refreshVaultBtn.addEventListener("click", refreshVault);
+    if (el.runUnlockGateBtn) el.runUnlockGateBtn.addEventListener("click", runUnlockGateCheck);
+    await Promise.all([refreshHealth(), refreshSessions(), refreshDocuments(), refreshVault()]);
   }
 
   init();

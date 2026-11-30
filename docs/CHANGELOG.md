@@ -386,6 +386,20 @@
   - پیاده‌سازی کامل هر ۶ گام: **گام ۰** کش میان‌بُر (`score > 0.85` و `is_valid`)، **گام‌های ۱ تا ۳** مناظره فقط-خواندنی Mirror 1 و Mirror 2 با قوانین توقف قطعی (پذیرش صادقانه، کاهش بازده شواهد جدید، سقف ۳ راند)، **گام ۴** راستی‌آزمایی قطعی زیررشته `<v_quote>` در برابر خروجی خام ابزارها، **گام ۵** داور جابه‌جا-میانگین‌گیر (`Swap-Averaged Arbiter`) برای حذف کامل سوگیری ترتیب جایگاه A/B، و **گام ۶** فیلتر ارزش معرفتی + دروازه انحصاری `kb_commit_discovery` در حالت `dry_run=True` (فاز ۸) و `dry_run=False` (فاز ۹).
 - **دابل‌چک با مثال نقض:** ۶ تست جامع جدید در `tests/test_epistemic_phase5_and_training.py` و `tests/test_epistemic_phase8_discovery_and_phase9_unlock.py` (شامل خنثی‌سازی سوگیری +۰.۱۲ جایگاه A، اثبات زنده `0.1+0.2 != 0.3` در `bash` -> ثبت زنده -> Short-Circuit Cache Hit با امتیاز >۰.۸۵ و ۰ فراخوانی آینه، و مسدودسازی ۱۰۰٪ نقل‌قول جعلی `<v_quote>`) — مجموع کل: **۱۴۶ از ۱۴۶ تست `pytest`** + `node --check` + `compileall` + `SECURITY_SCAN_OK` پاس و به `origin/main` پوش شد.
 
+---
+
+## دوره ۲۲ — یکپارچه‌سازی زنده کل سیستم Ultimate End-to-End در بک‌اند FastAPI و رابط وب فارسی (`v2.0.0`)
+- **تاریخ:** ۲۰۲۶-۱۱-۳۰
+- **پل اجرایی یکپارچه ۳۲/۶۴ بیتی (`src/aaip/inference/epistemic_runtime.py`):**
+  - ساخت `EpistemicModelRouter` با پشتیبانی از سرور `llama-server` ۳۲ بیتی (`--lora`)، سرور `vLLM/SGLang` ۶۴ بیتی (با مسیریابی دوگانه `core` و `adversarial_dora`) و حالت `deterministic_fallback` آفلاین با اجرای واقعی ابزارهای فاز ۱ تا ۳.
+  - ساخت `EpistemicRuntimeService` که تمام فازهای ۰ تا ۹ را در یک سرویس منسجم متصل می‌کند (بررسی قفل SHA-256 فاز ۰، سندباکس `bash`، دروازه جستجو و خواننده وب، مخزن ۳۲ بیتی `SQLite3 FTS5+f16`، صف تک‌نویسنده `VaultCommitQueue`، حلقه ۱۵ گامه فاز ۴، موتور کشف دوقلو ۶ گامه فاز ۸/۹ و آزمون تشخیصی گیت آنلاک فاز ۹).
+- **اتصال کامل API در سرور FastAPI (`src/aaip/app/server.py`):**
+  - افزودن مسیرهای زنده: `GET /api/epistemic/status`، `POST /api/epistemic/chat/stream` (`default` و `disagreement` با `Stop/Play` و `ask_user`)، `POST /api/epistemic/discover`، `POST /api/epistemic/discover/stream`، `GET /api/vault/categories`، `POST /api/vault/query`، `GET /api/vault/dry-run-log` و `POST /api/epistemic/unlock-gate`.
+- **ارتقای رابط فارسی RTL (`src/aaip/app/static/index.html` و `src/aaip/app/static/app.js`):**
+  - افزودن انتخابگر حالت موتور (`چت کلاسیک` / `حلقه معرفتی ۱۵ گامه` / `نقادی خصمانه DoRA` / `کشف دوقلو ۶ گامه`)، تب اختصاصی **مخزن کشف ۳۲ بیتی** و دکمه اجرای زنده **تست گیت فاز ۹**.
+- **دابل‌چک با مثال نقض:** کشف و رفع باگ پارس چند بلوک `<tool_response>` هم‌زمان در اجرای موازی `kb_query + bash`؛ **۱۴۸ از ۱۴۸ تست `pytest`** + `node --check` + `compileall` پاس و پوش شد.
+
+
 
 
 
