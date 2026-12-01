@@ -14,6 +14,7 @@ import argparse
 import json
 import re
 import time
+import urllib.error
 import urllib.request
 from collections import defaultdict
 from pathlib import Path
@@ -632,6 +633,51 @@ def _needs_turn2_continuation(item: dict[str, Any], turn1_text: str) -> list[dic
 
 
 EVAL_MAX_NEW_TOKENS = 256
+# Bump whenever the GENERATION side of the evaluator changes (prompt shaping, decoding caps,
+# native tool schemas, stage prompts). The prediction cache is keyed on this, otherwise a run
+# silently resumes stale answers and reports the OLD model behavior as if it were new.
+EVAL_CACHE_VERSION = "r6-2026-11-30"
+
+
+def _cache_signature(
+    *,
+    stage: str,
+    system_prompt: str,
+    model_name: str,
+    limit: int | None,
+    native_tools: bool,
+) -> str:
+    import hashlib
+
+    payload = "|".join(
+        [
+            EVAL_CACHE_VERSION,
+            stage,
+            model_name,
+            str(limit),
+            "tools=1" if native_tools else "tools=0",
+            str(EVAL_MAX_NEW_TOKENS),
+            hashlib.sha256(system_prompt.encode("utf-8")).hexdigest()[:16],
+        ]
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()[:10]
+
+
+def _probe_server_tools(base_url: str) -> dict[str, Any]:
+    """Ask llama-server how many tools it actually advertised (`GET /props`)."""
+    info: dict[str, Any] = {"reached": False, "n_tools": None, "jinja_template": None}
+    try:
+        with urllib.request.urlopen(f"{base_url.rstrip('/')}/props", timeout=10) as resp:
+            props = json.loads(resp.read().decode("utf-8", errors="replace"))
+        info["reached"] = True
+        info["n_tools"] = props.get("n_tools", len(props.get("tools") or []) or 0)
+        chat_template = str(props.get("chat_template") or "")
+        # llama-server adds a tool-calling branch to the template only when `--jinja` is on.
+        info["jinja_template"] = ("tools" in chat_template) or ("<tool_call>" in chat_template)
+        info["model_path"] = props.get("model_path")
+    except Exception as exc:  # never fail an eval because diagnostics are unavailable
+        info["error"] = repr(exc)[:200]
+    return info
 
 
 def _generate_via_openai_endpoint(
@@ -675,8 +721,30 @@ def _generate_via_openai_endpoint(
             headers={"Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=180) as resp:
-            raw = json.loads(resp.read().decode("utf-8", errors="replace"))
+        try:
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                raw = json.loads(resp.read().decode("utf-8", errors="replace"))
+        except urllib.error.HTTPError as exc:
+            if "tools" in payload:
+                # Older/`--jinja`-less servers reject `tools=`. Never crash a 250-prompt run for
+                # that: fall back to prose prompting and say so loudly (routing will suffer).
+                print(
+                    f"[AAIP-GOLDEN] ⚠️ server rejected tool schemas (HTTP {exc.code}); retrying "
+                    "without `tools=` — tool routing will be under-measured.",
+                    flush=True,
+                )
+                payload.pop("tools", None)
+                payload.pop("tool_choice", None)
+                req = urllib.request.Request(
+                    endpoint,
+                    data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(req, timeout=180) as resp:
+                    raw = json.loads(resp.read().decode("utf-8", errors="replace"))
+            else:
+                raise
         return (raw.get("choices") or [{}])[0].get("message") or {}
 
     preds: dict[str, dict[str, Any]] = {}
@@ -757,6 +825,16 @@ def main() -> None:
     parser.add_argument("--limit", type=int, default=None, help="Optional stratified cap (e.g. 50 for fast T4 check)")
     parser.add_argument("--output-dir", default="outputs/golden_250_eval")
     parser.add_argument("--fail-on-block", action="store_true")
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="Ignore any cached predictions and regenerate every prompt (use after model changes).",
+    )
+    parser.add_argument(
+        "--native-tools",
+        default="1",
+        help="Advertise the frozen 6+1 tool schemas to the server (Qwen `<tool_call>` rendering).",
+    )
     args = parser.parse_args()
 
     items = select_stratified_subset(load_golden_eval_250(args.golden_path), args.limit)
@@ -782,17 +860,42 @@ def main() -> None:
     elif args.llm_base_url:
         out_dir_early = Path(args.output_dir)
         out_dir_early.mkdir(parents=True, exist_ok=True)
+        native_tools = str(args.native_tools).lower() not in ("0", "false", "no")
+        server_info = _probe_server_tools(args.llm_base_url)
+        print(
+            f"[AAIP-GOLDEN] server: reached={server_info['reached']} "
+            f"n_tools={server_info['n_tools']} jinja_tool_template={server_info['jinja_template']}",
+            flush=True,
+        )
+        if native_tools and not server_info.get("n_tools"):
+            print(
+                "[AAIP-GOLDEN] ⚠️ server exposes 0 tool schemas -> `--jinja` is likely missing; "
+                "routing will be measurably blind.",
+                flush=True,
+            )
+        sig = _cache_signature(
+            stage=args.stage,
+            system_prompt=sys_prompt,
+            model_name=args.model_name,
+            limit=args.limit,
+            native_tools=native_tools,
+        )
+        cache_path = None if args.no_cache else out_dir_early / f"predictions_{sig}.jsonl"
         preds = _generate_via_openai_endpoint(
             items,
             base_url=args.llm_base_url,
             model_name=args.model_name,
             system_prompt=sys_prompt,
-            cache_path=out_dir_early / "predictions.jsonl",
+            cache_path=cache_path,
+            native_tools=native_tools,
         )
     else:
         raise SystemExit("Provide one of --predictions-jsonl, --model-dir, or --llm-base-url.")
 
     report = evaluate_golden_250_predictions(items, preds, stage=args.stage, verify_locks=True)
+    if args.llm_base_url:
+        report["server_diagnostics"] = server_info
+        report["eval_cache_version"] = EVAL_CACHE_VERSION
     out_dir = Path(args.output_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "golden_250_report.json").write_text(

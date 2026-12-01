@@ -330,3 +330,54 @@ def test_cycle30_profiled_gates_and_no_guidance_injection() -> None:
     assert _normalize_native_tool_calls([{"function": {"name": "bash", "arguments": '{"command":"ls"}'}}])[0][
         "arguments"
     ] == {"command": "ls"}
+
+
+def test_cycle31_cache_fingerprint_and_tool_plumbing() -> None:
+    """Cycle 31 (`log-6.txt`, Codespaces Run 5): the evaluator resumed STALE cached predictions.
+
+    The report said `resumed 50 cached predictions` and scored 0/50 prompts, so the new
+    native-tool-schema code never executed and `tool_routing_rate` stayed 0.0% "for free".
+    """
+    from aaip.eval.golden_250_runner import EVAL_CACHE_VERSION, _cache_signature
+
+    base = dict(
+        stage="phase6_core", system_prompt="sys", model_name="aaip", limit=50, native_tools=True
+    )
+    sig = _cache_signature(**base)
+    assert len(sig) == 10 and sig == _cache_signature(**base)
+    # every generation-side change must invalidate the cache
+    assert sig != _cache_signature(**{**base, "stage": "phase7_adversarial"})
+    assert sig != _cache_signature(**{**base, "native_tools": False})
+    assert sig != _cache_signature(**{**base, "limit": 250})
+    assert sig != _cache_signature(**{**base, "system_prompt": "other"})
+    assert EVAL_CACHE_VERSION
+
+    # The notebook must purge legacy caches and verify the server template before scoring.
+    repo_root = Path(__file__).resolve().parents[1]
+    nb = json.loads(
+        (repo_root / "notebooks" / "aaip_ultimate_cpu_only_e2e.ipynb").read_text(encoding="utf-8")
+    )
+    src = "\n".join("".join(c.get("source", [])) for c in nb["cells"])
+    for needle in ("purge_stale_eval_artifacts", "probe_tool_plumbing", "'--no-cache'", "--jinja"):
+        assert needle in src, needle
+    assert "enable_thinking" not in src, "Qwen2.5 does not accept enable_thinking"
+
+    # Trainers must advertise the frozen tool schemas for tool-call trajectories.
+    from aaip.training.train_sft import render_training_texts
+
+    class _FakeTok:
+        def __init__(self):
+            self.calls = []
+
+        def apply_chat_template(self, msgs, tokenize=False, add_generation_prompt=False, tools=None):
+            self.calls.append(len(tools or []))
+            return "x"
+
+    rows = [
+        {"messages": [{"role": "assistant", "content": '<tool_call>{"name":"bash","arguments":{}}</tool_call>'}]},
+        {"messages": [{"role": "assistant", "content": "سلام"}]},
+    ]
+    tok = _FakeTok()
+    _, stats = render_training_texts(tok, rows)
+    assert stats["rows_with_tool_calls"] == 1 and stats["rows_rendered_with_tools"] == 1
+    assert tok.calls[0] > 0 and tok.calls[1] == 0

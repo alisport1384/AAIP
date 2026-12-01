@@ -183,6 +183,54 @@ def _tokenize_split(
     return features, stats
 
 
+
+_TOOL_HINT_RE = __import__("re").compile(r"<tool_call>|tool_call|ابزار", __import__("re").IGNORECASE)
+
+
+def render_training_texts(
+    tokenizer: Any, rows: list[dict[str, Any]]
+) -> tuple[list[str], dict[str, int]]:
+    """Render chat rows to training text and *report* whether tool schemas were advertised.
+
+    Why this exists (Cycle 31): the Phase 5 dataset contains tool-routing trajectories whose
+    assistant turns contain `<tool_call>{...}</tool_call>`. If training renders those prompts
+    WITHOUT the frozen tool schemas, the model learns "emit JSON out of nowhere" instead of
+    "call the tool that was offered" — which is exactly why the released core scored 0% on the
+    `multi_engine_and_bash` Golden-250 bucket. We cannot fix the historical Phase 6 checkpoint
+    here, but we now (a) always pass `tools=` when a row needs them, and (b) print hard numbers
+    so a regression is visible in the very first training log lines.
+    """
+    import json as _json
+
+    from aaip.tools.contracts import get_read_only_tools
+
+    tool_schemas = get_read_only_tools(include_ask_user=False)
+    texts: list[str] = []
+    stats = {"rows": len(rows), "rows_with_tool_calls": 0, "rows_rendered_with_tools": 0}
+    for row in rows:
+        msgs = row.get("messages") or []
+        needs_tools = any(
+            _TOOL_HINT_RE.search(str(m.get("content", "")))
+            for m in msgs
+            if str(m.get("role")) == "assistant"
+        )
+        if needs_tools:
+            stats["rows_with_tool_calls"] += 1
+        try:
+            text = tokenizer.apply_chat_template(
+                msgs,
+                tokenize=False,
+                add_generation_prompt=False,
+                tools=tool_schemas if needs_tools else None,
+            )
+            if needs_tools:
+                stats["rows_rendered_with_tools"] += 1
+        except Exception:
+            text = tokenizer.apply_chat_template(msgs, tokenize=False, add_generation_prompt=False)
+        texts.append(text)
+    return texts, stats
+
+
 def run_training(
     config_path: str | Path,
     train_file: str | Path,

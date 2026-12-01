@@ -36,11 +36,16 @@ lora:
 training:
   output_dir: outputs/phase7-adversarial-dora-sft
   precision_mode: auto
-  num_train_epochs: 3
+  # CPU KNOB (Cycle 31): on a 4-core Codespaces runner 3 epochs x 16 long adversarial rows
+  # cost >40 min. The critic persona is a *style/verbosity* shift, so 2 epochs + 6x more
+  # gradient accumulation (same effective batch) is enough and finishes in ~8-12 min.
+  # The GPU profile overrides these back to 3 / 8 via configs/phase7_adversarial_dora_t4.yaml.
+  num_train_epochs: 2
   max_steps: -1
   per_device_train_batch_size: 1
   per_device_eval_batch_size: 1
   gradient_accumulation_steps: 8
+  # (CPU notebook passes --grad-accum 24 -> still a stable effective batch of 24 rows)
   eval_accumulation_steps: 1
   group_by_length: true
   learning_rate: 1.0e-4
