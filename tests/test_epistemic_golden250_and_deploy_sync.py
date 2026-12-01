@@ -620,3 +620,50 @@ def test_cycle37_workflow_validity_and_preflight() -> None:
     assert "def preflight()" in psrc and "requirements-train.txt" in psrc
     assert (repo_root / "requirements-train.txt").exists()
     ast.parse(psrc)
+
+
+def test_cycle38_dataset_builder_needs_no_http_stack() -> None:
+    """Cycle 38 (Actions run #2): `ModuleNotFoundError: No module named 'httpx'`.
+
+    `aaip/tools/__init__.py` eagerly imported `AAIPToolDispatcher`, which imports the whole
+    web/meta-search stack. The dataset builder only needs the frozen contracts, so the heavy
+    symbol is now lazy and the pipeline self-tests real imports before training.
+    """
+    import subprocess
+    import sys
+
+    repo_root = Path(__file__).resolve().parents[1]
+    init_src = (repo_root / "src" / "aaip" / "tools" / "__init__.py").read_text(encoding="utf-8")
+    assert "def __getattr__" in init_src
+    assert "from aaip.tools.dispatcher import AAIPToolDispatcher\n" not in init_src
+
+    # Simulate a runner without httpx/bs4: the dataset builder must still import.
+    probe = r"""
+import builtins, importlib, sys
+sys.path.insert(0, "src")
+real = builtins.__import__
+def fake(name, *a, **k):
+    if name.split(".")[0] in {"httpx", "bs4"}:
+        raise ModuleNotFoundError(f"No module named {name!r}")
+    return real(name, *a, **k)
+builtins.__import__ = fake
+for m in [m for m in list(sys.modules) if m.startswith("aaip")]:
+    del sys.modules[m]
+importlib.import_module("aaip.data.epistemic_dataset_builder")
+importlib.import_module("aaip.eval.golden_250_runner")
+print("NO_HTTP_OK")
+"""
+    out = subprocess.run([sys.executable, "-c", probe], cwd=repo_root,
+                         capture_output=True, text=True)
+    assert "NO_HTTP_OK" in out.stdout, out.stdout + out.stderr
+
+    # requirements-train.txt must list what the import graph actually needs.
+    req = (repo_root / "requirements-train.txt").read_text(encoding="utf-8")
+    for pkg in ("httpx", "sympy", "pydantic"):
+        assert pkg in req, pkg
+
+    # The CI workflow runs the import self-test script (no heredoc in YAML).
+    wf = (repo_root / ".github" / "workflows" / "aaip_cpu_retrain.yml").read_text(encoding="utf-8")
+    assert "python scripts/aaip_selftest.py" in wf
+    code_lines = [ln for ln in wf.splitlines() if not ln.lstrip().startswith("#")]
+    assert not any("<<'PY'" in ln or "<<'EOF'" in ln or "<<'YAML'" in ln for ln in code_lines)

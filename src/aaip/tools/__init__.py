@@ -1,7 +1,23 @@
 """AAIP Tools Package: Schemas, Qwen2.5 Parser, Safe Calculator, Jalali Calendar & Unified Dispatcher."""
 
+from typing import Any
+
 from aaip.tools.calculator import CalculationResult, CalculationSecurityError, calculate
-from aaip.tools.dispatcher import AAIPToolDispatcher
+
+
+def __getattr__(name: str) -> Any:
+    """Import `AAIPToolDispatcher` lazily.
+
+    `aaip.tools.dispatcher` pulls the whole web/meta-search stack (httpx, bs4 helpers). The
+    dataset builder and the evaluator only need the frozen contracts, so importing them must not
+    require the HTTP stack: that mismatch is exactly what broke the CI run with
+    `ModuleNotFoundError: No module named 'httpx'`.
+    """
+    if name == "AAIPToolDispatcher":
+        from aaip.tools.dispatcher import AAIPToolDispatcher as _Dispatcher
+
+        return _Dispatcher
+    raise AttributeError(f"module 'aaip.tools' has no attribute {name!r}")
 from aaip.tools.jalali import (
     extract_canonical_dates,
     gregorian_to_jalali,

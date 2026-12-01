@@ -55,9 +55,12 @@ jobs:
           set -euo pipefail
           python -m pip install --upgrade pip
           pip install --index-url https://download.pytorch.org/whl/cpu torch
+          # Every runtime import reached by the data/train/eval path must be installed here;
+          # a missing one used to fail 20 minutes later inside the training step.
           pip install "transformers>=4.46" "datasets>=2.20" "accelerate>=0.34" "peft>=0.13" \
-                      sentencepiece protobuf pyyaml huggingface_hub gguf numpy
-          python -c "import torch; print('torch', torch.__version__)"
+                      sentencepiece protobuf pyyaml huggingface_hub gguf numpy \
+                      httpx pydantic sympy beautifulsoup4 lxml
+          python -c "import torch, httpx, sympy; print('deps ok', torch.__version__)"
 
       - name: Show runner budget
         run: |
@@ -66,13 +69,11 @@ jobs:
           df -h .
           python -c "import os, torch; print('threads', torch.get_num_threads(), 'cores', os.cpu_count())"
 
-      - name: Self-test (imports + CLI wiring)
+      - name: Self-test (real module imports, not just --help)
         run: |
           set -euo pipefail
           python -m compileall -q src scripts
-          python scripts/aaip_cpu_full_pipeline.py --help > /dev/null
-          python scripts/aaip_auto_run.py --help > /dev/null || true
-          echo "SELFTEST_OK"
+          python scripts/aaip_selftest.py
 
       - name: Pull private Phase 1 base + Persian replay (skipped without HF_TOKEN)
         env:

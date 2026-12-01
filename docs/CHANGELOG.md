@@ -591,3 +591,22 @@
 - **نتیجه تست:** **۱۶۳ از ۱۶۳ تست پاس**.
 - **وضعیت دوره ۳۷:** ✅ تایید و پوش شد.
 
+---
+
+## دوره ۳۸ — ریشهٔ قرمز شدن اجرای دوم: `ModuleNotFoundError: httpx` (اجرای `46705387441`)
+
+- **تاریخ:** ۲۰۲۶-۱۲-۰۱
+- **لاگ واقعی (با دسترسی توکن کاربر از GitHub API):**
+  ```
+  File "src/aaip/data/epistemic_dataset_builder.py", line 32 -> aaip.eval.golden_eval_250
+   -> aaip.tools.contracts -> aaip/tools/__init__.py (eager dispatcher)
+   -> aaip/tools/dispatcher.py -> aaip/web/meta_search -> aaip/web/adapters.py
+   -> import httpx -> ModuleNotFoundError: No module named 'httpx'
+  ```
+  همچنین تأیید شد که مرحلهٔ prefetch این بار **درست کار کرد**: مدل فاز ۱ (`weights=True, config=True`) و ریپلی فارسی (`13,544` ردیف، `34.1 MB`) دانلود شدند.
+- **ریشه‌ها:** (۱) `aaip/tools/__init__.py` نماد `AAIPToolDispatcher` را eager ایمپورت می‌کرد و کل زنجیرهٔ HTTP را وارد می‌کرد؛ (۲) بسته‌های زمان‌اجرا (`httpx`, `sympy`, `pydantic`, `bs4`, `lxml`) در ورک‌فلو نصب نمی‌شدند؛ (۳) Self-test فقط `--help` را چک می‌کرد و `argparse` پیش از ایمپورت‌های سنگین خارج می‌شود، پس خطا پنهان ماند.
+- **اصلاحات:** ایمپورت **lazy** با `__getattr__` برای `AAIPToolDispatcher`؛ افزودن بسته‌های زمان‌اجرا به `requirements-train.txt` و به مرحلهٔ نصب ورک‌فلو؛ ساخت `scripts/aaip_selftest.py` (ایمپورت واقعی ۸ ماژول + بررسی ۲۵۰ پرامپت قفل‌شده + قرارداد ۶+۱ ابزار + رندر اسکیمای ابزار) و اجرای آن در CI؛ حذف heredoc از ورک‌فلو.
+- **دابل‌چک با مثال نقض (دستور دائمی):** `test_cycle38_dataset_builder_needs_no_http_stack` با **مسدودسازی مصنوعی `httpx`/`bs4`** ثابت می‌کند سازندهٔ دیتاست و ارزیاب بدون زنجیرهٔ HTTP ایمپورت می‌شوند؛ همچنین نبود heredoc در ورک‌فلو و وجود بسته‌ها در `requirements-train.txt` بررسی می‌شود.
+- **نتیجه تست:** **۱۶۴ از ۱۶۴ تست پاس**.
+- **وضعیت دوره ۳۸:** ✅ تایید و پوش شد.
+
