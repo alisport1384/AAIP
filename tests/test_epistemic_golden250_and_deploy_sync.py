@@ -423,3 +423,45 @@ def test_cycle32_probe_signals_and_auto_retrain_notebook() -> None:
 
     assert _row_needs_tool_schemas([{"role": "tool", "content": "<tool_response>ok</tool_response>"}])
     assert not _row_needs_tool_schemas([{"role": "assistant", "content": "سلام"}])
+
+
+def test_cycle33_stamp_cache_tag_buckets_and_lora_single_apply() -> None:
+    """Cycle 33 (`log1.txt`, Run 9): the retrain silently did NOT happen, and the cache was reused.
+
+    Evidence in the log:
+      * `✅ SKIP: Phase 6 merged Core model already exists` despite `AUTO_RETRAIN_PHASE6 = True`
+        -> the check was "does the folder exist", not "was it trained WITH tool schemas".
+      * `resumed 50 cached predictions from predictions_8d5faf9e3d.jsonl` -> identical cache key
+        for a *different* model, so old answers were scored again.
+    """
+    import inspect
+
+    from aaip.eval.golden_250_runner import _cache_signature, collapse_repeat_tail
+
+    base = dict(stage="phase6_core", system_prompt="s", model_name="m", limit=50, native_tools=True)
+    assert _cache_signature(**base) != _cache_signature(**{**base, "cache_tag": "gguf:123:456"})
+    runner_src = inspect.getsource(__import__("aaip.eval.golden_250_runner", fromlist=["x"]))
+    assert "--buckets" in runner_src and "repeat_last_n" in runner_src
+
+    # Tail collapse returns the FIRST copy only, and reports that it acted.
+    collapsed, acted = collapse_repeat_tail("مقدمه. " + "همین جمله تکرار می‌شود. " * 5)
+    assert acted and collapsed.endswith("همین جمله تکرار می‌شود.")
+    clean, no_action = collapse_repeat_tail("یک پاسخ سالم و کوتاه فارسی.")
+    assert not no_action and clean == "یک پاسخ سالم و کوتاه فارسی."
+
+    repo_root = Path(__file__).resolve().parents[1]
+    nb = json.loads(
+        (repo_root / "notebooks" / "aaip_ultimate_cpu_only_e2e.ipynb").read_text(encoding="utf-8")
+    )
+    src = "\n".join("".join(c.get("source", [])) for c in nb["cells"])
+    for needle in (
+        "NEED_PHASE6_TRAIN",
+        "RETRAIN_STAMP",
+        "trained_with_current_schema",
+        "_gguf_identity",
+        "ROUTING-ONLY",
+    ):
+        assert needle in src, needle
+    # The adapter must be applied exactly once (--lora + --lora-scaled would double it).
+    assert "'--lora', lora_path" not in src
+    assert "--lora-scaled" in src

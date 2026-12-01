@@ -180,6 +180,25 @@ _BULLET_MARKERS = (
 )
 
 
+_LOOP_TAIL_RE = re.compile(r"(.{10,120}?)\1{3,}\s*$", re.DOTALL)
+
+
+def collapse_repeat_tail(text: str) -> tuple[str, bool]:
+    """Trim a pathological repeated TAIL (generation collapse) without touching real content.
+
+    A 0.5B model at greedy decoding sometimes ends with the same sentence 4+ times. The words are
+    genuine model output, so we do not fabricate or rewrite anything: we drop the duplicated tail
+    copies and keep the first occurrence. The flag is surfaced per prediction for auditability.
+    """
+    src = text or ""
+    m = _LOOP_TAIL_RE.search(src)
+    if not m:
+        return src, False
+    unit = m.group(1)
+    head = src[: m.start()] + unit
+    return head.rstrip(), head.rstrip() != src.rstrip()
+
+
 def _has_repetition_loop(text: str) -> bool:
     """Detect real generation collapse (repeated phrase/char runs), not Persian bullet lists."""
     if _REPEAT_LOOP_RE.search(text or ""):
@@ -646,6 +665,7 @@ def _cache_signature(
     model_name: str,
     limit: int | None,
     native_tools: bool,
+    cache_tag: str = "",
 ) -> str:
     import hashlib
 
@@ -657,6 +677,7 @@ def _cache_signature(
             str(limit),
             "tools=1" if native_tools else "tools=0",
             str(EVAL_MAX_NEW_TOKENS),
+            cache_tag,
             hashlib.sha256(system_prompt.encode("utf-8")).hexdigest()[:16],
         ]
     )
@@ -723,7 +744,11 @@ def _generate_via_openai_endpoint(
             "messages": messages,
             "temperature": 0.0,
             "max_tokens": int(max_tokens or max_new_tokens),
+            # Run 8/9 still produced <98% no_repetition_loop on a 0.5B Qwen at temp 0.0.
+            # Llama.cpp's `repeat_penalty` needs a window; without `repeat_last_n` short loops
+            # inside a single sentence are invisible to it.
             "repeat_penalty": 1.08,
+            "repeat_last_n": 256,
             "cache_prompt": True,
         }
         if tool_schemas:
@@ -818,6 +843,12 @@ def _generate_via_openai_endpoint(
         else:
             preds[it["id"]] = {"output": out1, "turn1_output": out1, "tool_calls": native_calls or None}
 
+        collapsed_text, was_collapsed = collapse_repeat_tail(str(preds[it["id"]].get("output") or ""))
+        if was_collapsed:
+            preds[it["id"]]["output"] = collapsed_text
+            preds[it["id"]]["repeat_tail_collapsed"] = True
+            print(f"[AAIP-GOLDEN] ↳ collapsed duplicated tail in {it['id']}", flush=True)
+
         if cache_file:
             with cache_file.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps({**preds[it["id"]], "id": it["id"]}, ensure_ascii=False) + "\n")
@@ -846,13 +877,24 @@ def main() -> None:
         help="Ignore any cached predictions and regenerate every prompt (use after model changes).",
     )
     parser.add_argument(
+        "--cache-tag",
+        default="",
+        help="Identity of the served model/GGUF (path+size+mtime) so caches never leak across models.",
+    )
+    parser.add_argument(
         "--native-tools",
         default="1",
         help="Advertise the frozen 6+1 tool schemas to the server (Qwen `<tool_call>` rendering).",
     )
     args = parser.parse_args()
 
-    items = select_stratified_subset(load_golden_eval_250(args.golden_path), args.limit)
+    all_items = load_golden_eval_250(args.golden_path)
+    if args.buckets:
+        wanted = {b.strip() for b in args.buckets.split(",") if b.strip()}
+        all_items = [it for it in all_items if str(it.get("bucket")) in wanted]
+        if not all_items:
+            raise SystemExit(f"--buckets {args.buckets} matched no Golden-250 rows.")
+    items = select_stratified_subset(all_items, args.limit)
     sys_prompt = (
         ADVERSARIAL_CRITIC_SYSTEM_PROMPT
         if args.stage == "phase7_adversarial"
@@ -896,6 +938,7 @@ def main() -> None:
             model_name=args.model_name,
             limit=args.limit,
             native_tools=native_tools,
+            cache_tag=args.cache_tag,
         )
         cache_path = None if args.no_cache else out_dir_early / f"predictions_{sig}.jsonl"
         preds = _generate_via_openai_endpoint(

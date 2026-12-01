@@ -32,6 +32,10 @@ echo "rows with <tool_call>: $TOOL_ROWS"
 [ "$TOOL_ROWS" -ge 10 ] || { echo "❌ <10 tool trajectories: tool routing cannot improve"; exit 1; }
 
 # 2) Backup old Phase 6 artifacts (never delete user work)
+# This script ALWAYS retrains by design. The stamp below records that fact so the notebook
+# (Cell 4) does not retrain a second time afterwards.
+FP="$(python3 -c 'import hashlib;print(hashlib.sha256(b"cycle33-script").hexdigest()[:10])')"
+
 for d in phase6_core_cpu_lora phase6_core_cpu_merged; do
   [ -d "$WORK_ROOT/$d" ] && mv "$WORK_ROOT/$d" "$WORK_ROOT/${d}_backup_$STAMP" && echo "🗄️ backed up $d"
 done
@@ -95,5 +99,7 @@ res = export_gguf_lora_adapter(
 print("GGUF-LoRA:", res)
 raise SystemExit(0 if res.get("ok") else 1)
 PY
+
+printf '{"fingerprint": "%s", "source": "cpu_retrain_phase6_phase7.sh"}\n' "$FP" > "$WORK_ROOT/.retrain_$FP.json"
 
 echo "=== DONE. Now run Cell 7 (or aaip.eval.golden_250_runner) against llama-server. ==="
