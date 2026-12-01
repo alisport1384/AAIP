@@ -465,3 +465,49 @@ def test_cycle33_stamp_cache_tag_buckets_and_lora_single_apply() -> None:
     # The adapter must be applied exactly once (--lora + --lora-scaled would double it).
     assert "'--lora', lora_path" not in src
     assert "--lora-scaled" in src
+
+
+def test_cycle34_cli_parses_every_flag_used_by_the_notebook() -> None:
+    """Cycle 34 (`log1-2.txt`, Run 10): my own `--buckets` flag crashed EVERY run.
+
+    `args.buckets` was referenced in `main()` but never registered on the parser, so any
+    invocation died with `AttributeError: 'Namespace' object has no attribute 'buckets'` — even
+    without passing the flag. This test parses the CLI with each flag the notebook uses.
+    """
+    import subprocess
+    import sys
+
+    repo_root = Path(__file__).resolve().parents[1]
+    env = {"PYTHONPATH": str(repo_root / "src"), "PATH": "/usr/local/bin:/usr/bin:/bin"}
+
+    help_out = subprocess.run(
+        [sys.executable, "-m", "aaip.eval.golden_250_runner", "--help"],
+        capture_output=True, text=True, env=env, cwd=repo_root,
+    )
+    assert help_out.returncode == 0, help_out.stderr
+    for flag in ("--buckets", "--cache-tag", "--native-tools", "--no-cache", "--limit", "--stage"):
+        assert flag in help_out.stdout, flag
+
+    # Every flag the notebook's Cell 7 passes must exist (guards future renames/typos).
+    nb = json.loads(
+        (repo_root / "notebooks" / "aaip_ultimate_cpu_only_e2e.ipynb").read_text(encoding="utf-8")
+    )
+    cell7 = "".join(nb["cells"][7]["source"])
+    import re as _re
+
+    # Only the RUNNER invocation matters here; the same cell also builds a llama-server command
+    # whose flags (--jinja, --parallel, ...) obviously do not belong to this CLI.
+    runner_block = cell7.split("'aaip.eval.golden_250_runner',", 1)[1].split("env={", 1)[0]
+    runner_flags = set(_re.findall(r"'--([a-z][a-z0-9-]+)'", runner_block))
+    assert runner_flags, "no runner flags detected in Cell 7"
+    for flag in runner_flags:
+        assert f"--{flag}" in help_out.stdout, f"notebook passes unknown runner flag --{flag}"
+
+    # Without --cache-tag the evaluator must not resume a possibly-foreign cache.
+    from aaip.eval.golden_250_runner import _cache_signature
+
+    assert _cache_signature(
+        stage="phase6_core", system_prompt="s", model_name="m", limit=5, native_tools=True
+    ) == _cache_signature(
+        stage="phase6_core", system_prompt="s", model_name="m", limit=5, native_tools=True, cache_tag=""
+    )

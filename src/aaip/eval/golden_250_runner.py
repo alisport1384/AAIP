@@ -872,6 +872,11 @@ def main() -> None:
     parser.add_argument("--output-dir", default="outputs/golden_250_eval")
     parser.add_argument("--fail-on-block", action="store_true")
     parser.add_argument(
+        "--buckets",
+        default="",
+        help="Comma-separated bucket allow-list (fast diagnostics, e.g. multi_engine_and_bash).",
+    )
+    parser.add_argument(
         "--no-cache",
         action="store_true",
         help="Ignore any cached predictions and regenerate every prompt (use after model changes).",
@@ -889,7 +894,7 @@ def main() -> None:
     args = parser.parse_args()
 
     all_items = load_golden_eval_250(args.golden_path)
-    if args.buckets:
+    if getattr(args, "buckets", ""):
         wanted = {b.strip() for b in args.buckets.split(",") if b.strip()}
         all_items = [it for it in all_items if str(it.get("bucket")) in wanted]
         if not all_items:
@@ -938,9 +943,18 @@ def main() -> None:
             model_name=args.model_name,
             limit=args.limit,
             native_tools=native_tools,
-            cache_tag=args.cache_tag,
+            cache_tag=getattr(args, "cache_tag", ""),
         )
-        cache_path = None if args.no_cache else out_dir_early / f"predictions_{sig}.jsonl"
+        if not getattr(args, "cache_tag", "") and not args.no_cache:
+            print(
+                "[AAIP-GOLDEN] ⚠️ No --cache-tag supplied -> prediction resume DISABLED. "
+                "An outdated notebook cell can otherwise score a previous model's answers.",
+                flush=True,
+            )
+        cache_path = (
+            None if (args.no_cache or not getattr(args, "cache_tag", ""))
+            else out_dir_early / f"predictions_{sig}.jsonl"
+        )
         preds = _generate_via_openai_endpoint(
             items,
             base_url=args.llm_base_url,
