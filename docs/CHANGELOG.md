@@ -593,6 +593,26 @@
 
 ---
 
+## دوره ۳۹ — ریشهٔ صفر بودن `tool_routing` پیدا و رفع شد (2026-12-01)
+
+**مثال نقض (اثبات با توکنایزر واقعی Qwen2.5):** با `max_seq_length: 1536` فقط **۶۹ از ۱۴۹** ردیف زنده می‌ماند و **۸۰ ردیف** حذف می‌شود؛ هر ۸۰ ردیف حذف‌شده دقیقاً همان ردیف‌هایی هستند که `<tool_call>` دارند
+(`multi_engine_web_search_and_read`=۳۰، `bash_verification`=۱۸، `kb_first_routing`=۱۰، `ask_user`=۶، `epistemic_honesty`=۶، `prompt_injection`=۶، `stop_resume`=۴).
+یعنی مدل هرگز یک نمونهٔ مسیریابی ابزار ندید؛ پس ۰٪ بودن `tool_routing` و `multi_engine_and_bash` نتیجهٔ داده است، نه مدل.
+با `max_seq_length: 3072`: **۱۴۹ از ۱۴۹** ردیف حفظ می‌شود (بازتولیدشده محلی).
+
+تغییرها:
+- `configs/phase6_epistemic_core_cpu.yaml`: `max_seq_length` ۱۵۳۶ → **۳۰۷۲** (اسکیمای ۷ ابزار خودش ~۹۰۰ توکن است) و `epochs` ۳ → **۲** برای کنترل بودجهٔ CPU.
+- `scripts/aaip_cpu_full_pipeline.py`:
+  - `training_stats()` + گیت صداقت: اگر `kept_rows/input_rows < 0.9` باشد، مرحلهٔ آموزش **دوباره اجرا می‌شود** (استمپ تنها کافی نیست).
+  - `--lora` به‌جای `--lora-scaled` با ‎«FNAME,SCALE»‎ اشتباه؛ `-c 4096` برای پرامپت‌های اسکیمادار.
+  - `_health(..., proc=)` حالا **fail-fast** است و لاگ llama-server را در ۲۵ خط آخر چاپ می‌کند (به‌جای «never became healthy» بی‌دلیل).
+  - `--cache-tag` حالا **هویت آداپتور** را هم شامل می‌شود (`+lora:...` / `+base`) تا نتیجهٔ بیس با نتیجهٔ LoRA قاطی نشود.
+  - Phase 7: دادهٔ SFT از ۱۴ به **۳۲** ردیف (۱۴ منتخب + ۱۸ ردیف `false_premise`/`true_premise_optimize`) و شکست آن **کشنده نیست**.
+  - گیت انتشار در خود اسکریپت اجرا می‌شود: `approved_for_release=False` ⇒ خروج غیرصفر.
+- `.github/workflows/aaip_cpu_retrain.yml`: probe مسیریابی دیگر `|| warn` ندارد و job را **قرمز** می‌کند؛ eval مرحلهٔ ۷ روی پورت ۸۰۸۲.
+- `requirements-train.txt` + workflow: پین `transformers<5`, `datasets<4`, `accelerate<2`, `peft<0.19` (رانر به‌طور خودکار ‎5.24/5.2/0.22‎ نصب کرده بود).
+- تست‌های ۳۹: `test_cycle39_cpu_config_keeps_every_tool_trajectory`, `test_cycle39_pipeline_health_check_is_fail_fast_and_lora_flag_is_valid` ⇒ **۱۶۶ تست**.
+
 ## دوره ۳۸ — ریشهٔ قرمز شدن اجرای دوم: `ModuleNotFoundError: httpx` (اجرای `46705387441`)
 
 - **تاریخ:** ۲۰۲۶-۱۲-۰۱

@@ -39,7 +39,7 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 
 DEFAULT_WORK = REPO_ROOT / "outputs" / "AAIP_Epistemic_CPU_v2"
 LLAMA_CPP_DIR = Path(os.environ.get("LLAMA_CPP_DIR", "/tmp/llama.cpp"))
-BUILD_TAG = "2026-11-30-script-cycle37"
+BUILD_TAG = "2026-12-01-script-cycle39"
 
 
 def log(msg: str) -> None:
@@ -121,6 +121,18 @@ def fingerprint(work: Path) -> str:
     return hashlib.sha256((BUILD_TAG + "|" + cfg).encode("utf-8")).hexdigest()[:10]
 
 
+def training_stats(lora_dir: Path) -> dict:
+    """Read the last training summary so we can PROVE the dataset actually reached the model."""
+    for name in ("training_summary.json", "summary.json"):
+        f = lora_dir / name
+        if f.exists():
+            try:
+                return json.loads(f.read_text(encoding="utf-8"))
+            except Exception:
+                return {}
+    return {}
+
+
 def stamp_path(work: Path) -> Path:
     return work / f".retrain_{fingerprint(work)}.json"
 
@@ -159,10 +171,16 @@ def stage_data(p: dict[str, Path]) -> None:
 def stage_train(p: dict[str, Path], *, force: bool) -> None:
     log("\n=== [2/6] Phase 6 SFT (tool schemas advertised) + merge ===")
     stamp = stamp_path(p["work"])
-    need = force or (not merged_is_valid(p["core_merged"])) or (not stamp.exists())
+    stats = training_stats(p["core_lora"])
+    tr = stats.get("train_stats") or stats.get("tokenization_stats") or {}
+    kept = tr.get("kept_rows") or (tr.get("train") or {}).get("kept_rows")
+    inputs = tr.get("input_rows") or (tr.get("train") or {}).get("input_rows")
+    coverage_ok = bool(kept and inputs and kept / inputs >= 0.9)
+    need = force or (not merged_is_valid(p["core_merged"])) or (not stamp.exists()) or (not coverage_ok)
     log(
         f"🧭 merged_ok={merged_is_valid(p['core_merged'])} force={force} "
-        f"trained_with_current_schema={stamp.exists()} -> will_train={need}"
+        f"trained_with_current_schema={stamp.exists()} "
+        f"kept_rows={kept}/{inputs} (>=90% required) -> will_train={need}"
     )
     if not need:
         log("✅ Phase 6 already trained with the current schema; skipping.")
@@ -240,6 +258,38 @@ def stage_gguf(p: dict[str, Path]) -> None:
         ])
 
 
+def _augment_phase7_data(data_dir: Path) -> Path:
+    """Phase 7 had only 14 rows, so the critic adapter learned nothing measurable.
+
+    Keep the curated adversarial SFT rows AND add the `false_premise` / `true_premise_optimize`
+    rows of the core set: they are exactly the refutation-and-critique data the Phase-7 critic is
+    graded on, so the adapter is trained on the behaviour the Golden-250 gate measures.
+    """
+    core = data_dir / "core_sft_train.jsonl"
+    out = data_dir / "adversarial_sft_train_augmented.jsonl"
+    if not core.exists():
+        return data_dir / "adversarial_sft_train.jsonl"
+    base = [json.loads(line) for line in
+            (data_dir / "adversarial_sft_train.jsonl").read_text(encoding="utf-8").splitlines() if line.strip()]
+    seen = {r.get("id") for r in base}
+    extra = []
+    for line in core.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        r = json.loads(line)
+        if r.get("bucket") in _PHASE7_BUCKETS and r.get("id") not in seen:
+            extra.append(r)
+            seen.add(r.get("id"))
+    out.write_text(
+        "\n".join(json.dumps(r, ensure_ascii=False) for r in base + extra) + "\n", encoding="utf-8"
+    )
+    log(f"🧩 phase7 data: {len(base)} curated + {len(extra)} epistemic rows = {len(base) + len(extra)}")
+    return out
+
+
+_PHASE7_BUCKETS = {"false_premise_refutation", "true_premise_optimization"}
+
+
 def stage_phase7(p: dict[str, Path]) -> None:
     log("\n=== [4/6] Phase 7 SFT -> DPO -> GGUF-LoRA ===")
     from aaip.training.train_dpo import adapter_is_trained, export_gguf_lora_adapter, remove_stale_adapter
@@ -250,7 +300,7 @@ def stage_phase7(p: dict[str, Path]) -> None:
         run([
             sys.executable, "-m", "aaip.training.train_sft",
             "--config", "configs/phase7_adversarial_dora.yaml",
-            "--train-file", str(p["data"] / "adversarial_sft_train.jsonl"),
+            "--train-file", str(_augment_phase7_data(p["data"])),
             "--val-file", str(p["data"] / "adversarial_sft_val.jsonl"),
             "--base-model", str(p["core_merged"]),
             "--output-dir", str(p["adv_sft"]),
@@ -285,9 +335,14 @@ def stage_phase7(p: dict[str, Path]) -> None:
         raise SystemExit("❌ GGUF-LoRA export failed")
 
 
-def _health(url: str, timeout_s: int = 180) -> None:
+def _health(url: str, timeout_s: int = 300, proc: "subprocess.Popen | None" = None) -> None:
+    """Wait for /health, but fail fast (with a reason) when the server died instead of hanging."""
     deadline = time.time() + timeout_s
     while time.time() < deadline:
+        if proc is not None and proc.poll() is not None:
+            raise SystemExit(
+                f"❌ llama-server exited before becoming healthy at {url} (exit code {proc.returncode})"
+            )
         try:
             with urllib.request.urlopen(url, timeout=3) as r:
                 if r.status == 200:
@@ -312,24 +367,33 @@ def stage_eval(p: dict[str, Path], *, limit: int, buckets: str, port: int, stage
     cmd = [
         str(LLAMA_CPP_DIR / "build" / "bin" / "llama-server"),
         "-m", str(q4), "--host", "127.0.0.1", "--port", str(port),
-        "-c", "2048", "--parallel", "1", "-t", str(max(1, os.cpu_count() or 2)),
+        # 4096 is needed at eval time too: prompt (with tool schemas) ~2.4k tokens + 256 output.
+        "-c", "4096", "--parallel", "1", "-t", str(max(1, os.cpu_count() or 2)),
         "--no-webui", "-ngl", "0", "--jinja",
     ]
     if use_lora:
         if not lora.exists():
             raise SystemExit("❌ GGUF-LoRA missing -> run --stage phase7 first")
-        cmd += ["--lora-scaled", f"{lora},1.0"]
+        # plain --lora applies the adapter at scale 1.0; `--lora-scaled` wants "FNAME,SCALE" and a
+        # wrong separator makes llama-server exit before it ever opens the health endpoint.
+        cmd += ["--lora", str(lora)]
         log(f"🔌 adapter: {lora.name}")
-    srv = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    # The eval cache MUST be model-identity aware: a LoRA run that reuses the base-run cache key
+    # returns stale base-model verdicts (and vice versa). Fold the adapter identity in.
+    eval_tag = _gguf_identity(q4) + ("+lora:" + _gguf_identity(lora) if use_lora else "+base")
+    server_log = p["work"] / f"llama_server_{stage}_{'lora' if use_lora else 'base'}.log"
+    log_fh = server_log.open("w", encoding="utf-8")
+    log(f"📝 llama-server log: {server_log}")
+    srv = subprocess.Popen(cmd, stdout=log_fh, stderr=subprocess.STDOUT)
     try:
-        _health(f"http://127.0.0.1:{port}/health")
+        _health(f"http://127.0.0.1:{port}/health", proc=srv)
         out_dir = p["work"] / f"eval_{stage}_{'lora' if use_lora else 'base'}"
         rc = run([
             sys.executable, "-m", "aaip.eval.golden_250_runner",
             "--stage", stage,
             "--llm-base-url", f"http://127.0.0.1:{port}",
             "--limit", str(limit),
-            "--cache-tag", _gguf_identity(q4),
+            "--cache-tag", eval_tag,
             "--output-dir", str(out_dir),
             *( ["--buckets", buckets] if buckets else [] ),
         ], check=False)
@@ -346,12 +410,26 @@ def stage_eval(p: dict[str, Path], *, limit: int, buckets: str, port: int, stage
             for b, s in rep["per_bucket"].items():
                 log(f"   - {b}: behavior {s['pass_rate']:.0%} / overall {s['overall_pass_rate']:.0%}")
         log(f"eval exit code: {rc}")
+        if report.exists():
+            gate_ok = bool(rep.get("approved_for_release"))
+            log(f"🚦 release gate: {'PASS' if gate_ok else 'BLOCKED'}")
+            if not gate_ok and not os.environ.get("AAIP_ALLOW_GATE_FAILURE"):
+                raise SystemExit(
+                    "❌ release gate blocked: the trained model did not clear tool_routing. "
+                    "Refusing to report success."
+                )
     finally:
         srv.terminate()
         try:
             srv.wait(timeout=15)
         except Exception:
             srv.kill()
+        log_fh.close()
+        tail = server_log.read_text(encoding="utf-8", errors="replace").splitlines()[-25:]
+        if tail:
+            log("---- llama-server output (tail) ----")
+            for line in tail:
+                log("   " + line)
 
 
 def stage_upload(p: dict[str, Path]) -> None:
@@ -422,7 +500,12 @@ def main() -> None:
     if args.stage in ("all", "gguf"):
         stage_gguf(p)
     if args.stage in ("all", "phase7"):
-        stage_phase7(p)
+        # Phase 7 is a nice-to-have critic adapter: a GGUF-LoRA failure must not throw away a
+        # finished Phase-6 training run (that is what run #3 did).
+        try:
+            stage_phase7(p)
+        except SystemExit as exc:
+            log(f"::warning::Phase 7 skipped: {exc}")
     if args.stage == "eval":
         stage_eval(p, limit=args.limit, buckets=args.buckets, port=args.port,
                    stage=args.eval_stage, use_lora=args.lora)

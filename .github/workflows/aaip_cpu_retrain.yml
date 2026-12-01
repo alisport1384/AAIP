@@ -57,10 +57,10 @@ jobs:
           pip install --index-url https://download.pytorch.org/whl/cpu torch
           # Every runtime import reached by the data/train/eval path must be installed here;
           # a missing one used to fail 20 minutes later inside the training step.
-          pip install "transformers>=4.46" "datasets>=2.20" "accelerate>=0.34" "peft>=0.13" \
+          pip install "transformers>=4.46,<5" "datasets>=2.20,<4" "accelerate>=0.34,<2" "peft>=0.13,<0.19" \
                       sentencepiece protobuf pyyaml huggingface_hub gguf numpy \
                       httpx pydantic sympy beautifulsoup4 lxml
-          python -c "import torch, httpx, sympy; print('deps ok', torch.__version__)"
+          python -c "import torch, transformers, peft, httpx, sympy; print('deps ok', torch.__version__, transformers.__version__, peft.__version__)"
 
       - name: Show runner budget
         run: |
@@ -105,12 +105,21 @@ jobs:
           SKIP7: ${{ inputs.skip_phase7 }}
         run: |
           set -uo pipefail
+          # The routing probe is the acceptance criterion: it must FAIL the job when routing
+          # regresses, instead of printing a warning under a green check (run #3's failure mode).
           python scripts/aaip_cpu_full_pipeline.py --stage eval --limit 10 \
-            --buckets multi_engine_and_bash || echo "::warning::routing probe failed"
-          python scripts/aaip_cpu_full_pipeline.py --stage eval --limit "${LIMIT}" || true
+            --buckets multi_engine_and_bash
+
+          STATUS=0
+          python scripts/aaip_cpu_full_pipeline.py --stage eval --limit "${LIMIT}" || STATUS=$?
           if [ "${SKIP7}" != "true" ]; then
             python scripts/aaip_cpu_full_pipeline.py --stage eval --limit "${LIMIT}" \
-              --eval-stage phase7_adversarial --lora || true
+              --eval-stage phase7_adversarial --lora --port 8082 \
+              || echo "::warning::Phase-7 LoRA eval failed (critic adapter is optional)"
+          fi
+          if [ "${STATUS}" != "0" ]; then
+            echo "::error::Golden-250 release gate BLOCKED (tool_routing below threshold)"
+            exit "${STATUS}"
           fi
 
       - name: Upload private HF artifacts (skipped without HF_TOKEN)

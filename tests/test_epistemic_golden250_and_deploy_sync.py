@@ -667,3 +667,33 @@ print("NO_HTTP_OK")
     assert "python scripts/aaip_selftest.py" in wf
     code_lines = [ln for ln in wf.splitlines() if not ln.lstrip().startswith("#")]
     assert not any("<<'PY'" in ln or "<<'EOF'" in ln or "<<'YAML'" in ln for ln in code_lines)
+
+
+def test_cycle39_cpu_config_keeps_every_tool_trajectory():
+    """Run #3 regression: max_seq_length=1536 dropped 81/149 rows, i.e. ALL tool trajectories.
+
+    Measured with the real Qwen2.5 tokenizer: 1536 -> 69 kept / 80 dropped, 3072 -> 149/149.
+    A long-context truncation is not a "nice to have": it silently deletes the only rows that
+    teach tool routing, which is why `tool_routing` scored 0%.
+    """
+    import yaml
+
+    cfg = yaml.safe_load(open("configs/phase6_epistemic_core_cpu.yaml", encoding="utf-8"))
+    max_seq = int(cfg["model"]["max_seq_length"])
+    assert max_seq >= 3072, f"max_seq_length={max_seq} truncates the tool-schema prompts"
+    assert int(cfg["training"]["num_train_epochs"]) <= 2, "budget must compensate the longer ctx"
+
+
+def test_cycle39_pipeline_health_check_is_fail_fast_and_lora_flag_is_valid():
+    src = open("scripts/aaip_cpu_full_pipeline.py", encoding="utf-8").read()
+    # never hang for 3 minutes when llama-server already died
+    assert "proc.poll() is not None" in src
+    # `--lora-scaled` needs "FNAME,SCALE"; a bare path made llama-server exit at startup
+    assert '"--lora-scaled"' not in src
+    assert 'cmd += ["--lora", str(lora)]' in src
+    # the eval cache key must distinguish base from LoRA, else stale verdicts are reused
+    assert '"+lora:"' in src and '"+base"' in src
+    # a phase-7 adapter failure must not abort a completed phase-6 training
+    assert "Phase 7 skipped" in src
+    # and a blocked release gate must not be reported as success
+    assert "AAIP_ALLOW_GATE_FAILURE" in src

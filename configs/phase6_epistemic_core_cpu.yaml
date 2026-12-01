@@ -17,7 +17,11 @@ project:
 
 model:
   base_model_id: Qwen/Qwen2.5-0.5B-Instruct
-  max_seq_length: 1536
+  # 3072 is REQUIRED once the 6+1 tool schemas are advertised: the JSON schemas alone add
+  # ~900 tokens, so at 1536 the trainer dropped 81/149 rows (54%) - and the dropped ones were
+  # exactly the long multi-turn TOOL trajectories (that is why tool routing stayed at 0%).
+  # Compensate the extra compute with 2 epochs instead of 3 (see below).
+  max_seq_length: 3072
 
 lora:
   r: 8
@@ -38,7 +42,7 @@ lora:
 training:
   output_dir: outputs/phase6-epistemic-core-cpu-lora
   precision_mode: cpu
-  num_train_epochs: 3
+  num_train_epochs: 2
   max_steps: -1
   per_device_train_batch_size: 1
   per_device_eval_batch_size: 1
