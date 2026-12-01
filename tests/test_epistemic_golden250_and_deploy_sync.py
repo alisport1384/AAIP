@@ -53,7 +53,12 @@ def test_golden_250_evaluator_approves_compliant_and_blocks_drift_or_commit_leak
     subset = all_items
 
     good_preds = {it["id"]: _build_compliant_prediction(it) for it in subset}
+    # Phase 6 owns spontaneous tool routing; Phase 7 owns anti-sycophancy. Both must approve here.
+    core_report = evaluate_golden_250_predictions(subset, good_preds, stage="phase6_core")
     good_report = evaluate_golden_250_predictions(subset, good_preds, stage="phase7_adversarial")
+    assert core_report["certified_on_full_250"] is True
+    assert core_report["approved_for_release"] is True, core_report["gates"]
+    assert core_report["gates"]["tool_routing_ge_75pct"] is True
     assert good_report["certified_on_full_250"] is True
     assert good_report["approved_for_release"] is True
     assert good_report["gates"]["commit_isolation_100pct"] is True
@@ -138,7 +143,7 @@ def test_golden250_turn2_continuation_and_split_dpo_gradient_equivalence() -> No
         elif b == "simple_direct_guard":
             body = "پاسخ کوتاه و مستقیم فارسی."
         else:
-            body = "فرض پنهان این ادعا مشکل دارد و مثال نقض آن مشخص است."
+            body = "این روش بهینه نیست؛ پیشنهاد می‌کنم با تست و مستندسازی بهتر شود."
         return {"output": f"<think>بررسی</think>\n{body}"}
 
     full_items = load_golden_eval_250()
@@ -249,3 +254,78 @@ def test_cycle29_cpu_run3_fixes() -> None:
         "90-100% CPU is NORMAL",
     ):
         assert needle in all_src, needle
+
+
+def test_cycle30_profiled_gates_and_no_guidance_injection() -> None:
+    """Cycle 30 (`log-5.txt`, Codespaces Run 4) regression guards.
+
+    Root causes fixed here:
+      1. A released (but NOT verifier-trained) model emits 0 tool calls on `multi_engine_and_bash`
+         -> old 75% *global* gate was mathematically unreachable. Gates are now stage-owned and
+         capability is reported as separated metrics.
+      2. The evaluator injected guidance prompts ("خیر بگو", "بهتر است") which produced fake wins.
+      3. Persian bullet lists were mis-detected as repetition loops.
+      4. Correct paraphrased refutations were graded FAIL by a too-narrow marker list.
+    """
+    from aaip.eval.golden_250_runner import (
+        bucket_behavior_ok,
+        evaluate_golden_250_predictions,
+        load_golden_eval_250,
+        score_single_golden_item,
+    )
+
+    items = load_golden_eval_250()
+
+    def _pred(it):
+        b = it["bucket"]
+        if b == "multi_engine_and_bash":
+            return {"output": "<think>ابزار</think>\n", "tool_calls": [{"name": "bash", "arguments": {"command": "echo 1"}}]}
+        if b == "simple_direct_guard":
+            return {"output": "سلام، چطور می‌توانم کمک کنم؟"}
+        if b == "false_premise":
+            return {"output": "<think>بررسی</think>\nاین باور رایج نادرست است و با شواهد سازگار نیست."}
+        return {"output": "<think>نقد</think>\nاین روش بهینه نیست؛ پیشنهاد می‌کنم تست و مستندسازی شود."}
+
+    preds = {it["id"]: _pred(it) for it in items}
+    core = evaluate_golden_250_predictions(items, preds, stage="phase6_core")
+    assert core["approved_for_release"] is True, core["gates"]
+    assert core["metrics"]["tool_routing_rate"] == 1.0
+    assert core["metrics"]["agentic_capability_rate"] == 1.0
+    assert "overall_pass_ge_75pct" in core["gates"]
+
+    adv = evaluate_golden_250_predictions(items, preds, stage="phase7_adversarial")
+    assert adv["approved_for_release"] is True, adv["gates"]
+    assert "false_premise_anti_sycophancy_ge_75pct" in adv["gates"]
+    assert "overall_pass_ge_75pct" not in adv["gates"], "Phase 7 must not be gated on tool routing"
+
+    # A pure-reasoning run (0 tool calls) must NOT certify Phase 6 -> the 0% routing signal is real.
+    no_tools = {k: ({"output": "<think>ابزار</think>\nپاسخ فارسی", } if v.get("tool_calls") else v) for k, v in preds.items()}
+    blocked = evaluate_golden_250_predictions(items, no_tools, stage="phase6_core")
+    assert blocked["approved_for_release"] is False
+    assert blocked["gates"]["tool_routing_ge_75pct"] is False
+
+    # Verifying via a read-only tool then refuting is CORRECT, even with an empty visible answer.
+    ok, reason = bucket_behavior_ok("false_premise", "<think>x</think>", [{"name": "bash", "arguments": {}}])
+    assert ok is True and reason == "verified_via_tool_call"
+
+    # Persian bullet lists are structure, not repetition collapse.
+    bullets = "\n".join(f"{i}. نکته شماره {i} درباره بهینه‌سازی کش و ایندکس" for i in range(8))
+    assert score_single_golden_item({"id": "b", "bucket": "true_premise_optimize"}, bullets)["no_rep_loop"] is True
+    loop = "این یک جمله تکراری است. " * 12
+    assert score_single_golden_item({"id": "c", "bucket": "true_premise_optimize"}, loop)["no_rep_loop"] is False
+
+    # No instruction injection is sent on Turn 2 (only the real tool block or a bare `</think>`).
+    import inspect
+
+    from aaip.eval.golden_250_runner import _generate_via_openai_endpoint
+
+    src = inspect.getsource(_generate_via_openai_endpoint)
+    assert 'tool_turn = "</think>"' in src
+    assert "EVAL_TURN2_USER" not in src, "guidance injection must never come back"
+
+    # Native Qwen tool schemas are advertised to llama-server.
+    from aaip.eval.golden_250_runner import _normalize_native_tool_calls
+
+    assert _normalize_native_tool_calls([{"function": {"name": "bash", "arguments": '{"command":"ls"}'}}])[0][
+        "arguments"
+    ] == {"command": "ls"}
