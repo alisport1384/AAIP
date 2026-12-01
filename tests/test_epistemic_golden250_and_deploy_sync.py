@@ -580,3 +580,43 @@ def test_cycle36_one_click_automation() -> None:
         capture_output=True, text=True, env={"PATH": "/usr/local/bin:/usr/bin:/bin"},
     )
     assert help_out.returncode == 0
+
+
+def test_cycle37_workflow_validity_and_preflight() -> None:
+    """Cycle 37: the first GitHub Actions run went red inside the training step.
+
+    Root causes fixed here:
+      1. `python - <<'PY'` indented inside `run: |` is an invalid heredoc -> step fails.
+      2. `if: ${{ env.HF_TOKEN != '' }}` is evaluated before the step `env:` exists -> the
+         private Phase-1 prefetch step was *skipped* while the run claimed to use it.
+      3. Any missing optional import raised inside the step and hid the real error.
+    """
+    import ast
+    import re
+
+    repo_root = Path(__file__).resolve().parents[1]
+    wf_text = (repo_root / ".github" / "workflows" / "aaip_cpu_retrain.yml").read_text(encoding="utf-8")
+    # 1) no python heredoc *command* in the workflow (comments may mention the pitfall)
+    code_lines = [ln for ln in wf_text.splitlines() if not ln.lstrip().startswith("#")]
+    assert not any("<<'PY'" in ln or '<<"PY"' in ln for ln in code_lines)
+    # 2) HF_TOKEN provided at job level, and no step gated on env before it exists
+    assert "HF_TOKEN: ${{ secrets.HF_TOKEN }}" in wf_text
+    # The pitfall is a real `if:` KEY, not a mention inside a comment line.
+    assert not any(
+        re.match(r"\s*if:\s*\$\{\{\s*env\.HF_TOKEN", ln)
+        for ln in wf_text.splitlines()
+        if not ln.lstrip().startswith("#")
+    )
+    # 3) the prefetch step runs a real script (never skipped silently)
+    assert "python scripts/aaip_hf_prefetch.py" in wf_text
+
+    prefetch = repo_root / "scripts" / "aaip_hf_prefetch.py"
+    ast.parse(prefetch.read_text(encoding="utf-8"))
+    src = prefetch.read_text(encoding="utf-8")
+    assert 'for repo_kind in ("dataset", "model")' in src, "replay must be looked up in both repo types"
+
+    pipe = repo_root / "scripts" / "aaip_cpu_full_pipeline.py"
+    psrc = pipe.read_text(encoding="utf-8")
+    assert "def preflight()" in psrc and "requirements-train.txt" in psrc
+    assert (repo_root / "requirements-train.txt").exists()
+    ast.parse(psrc)

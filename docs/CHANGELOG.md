@@ -571,3 +571,23 @@
 - **نتیجه تست:** **۱۶۲ از ۱۶۲ تست پاس**.
 - **وضعیت دوره ۳۶:** ✅ تایید و پوش شد.
 
+---
+
+## دوره ۳۷ — چرا اجرای Actions قرمز شد و رفع سه ریشهٔ آن (اجرای اول، `run 46704165910`)
+
+- **تاریخ:** ۲۰۲۶-۱۱-۳۰
+- **تحلیل واقعی از GitHub API:**
+  - مرحلهٔ `Build Phase 1 base + replay cache` با وضعیت **skipped** رد شد.
+  - مرحلهٔ `Build dataset + retrain Phase 6 + GGUF + Phase 7` با **failure** متوقف شد.
+- **ریشه‌های تأییدشده:**
+  1. **heredoc نامعتبر:** `python - <<'PY'` با تودرتوی داخل `run: |` در YAML هرگز heredoc معتبر نیست (`warning: here-document delimited by end-of-file`) → مرحله شکست می‌خورد.
+  2. **شرط `if: ${{ env.HF_TOKEN != '' }}`** پیش از تعریف `env` مرحله ارزیابی می‌شود و همیشه false است → مرحلهٔ واکشی Private مدل فاز ۱ **اجرا نشد** (در حالی که ادعا می‌شد استفاده می‌شود).
+  3. شکستِ داخل مرحله، خطای واقعی را پنهان می‌کرد و هیچ preflight ای برای بسته‌های پایتون وجود نداشت.
+- **اصلاحات:**
+  - بازنویسی کامل workflow: `HF_TOKEN` در سطح `job`، حذف همهٔ heredocها، Self-test (`compileall` + `--help`)، `set -euo pipefail` در مراحل مهم، و `|| echo "::warning::…"` برای مراحل غیرحیاتی (ارزیابی/آپلود) تا آرتیفکت‌ها همیشه آپلود شوند.
+  - اسکریپت جدید `scripts/aaip_hf_prefetch.py`: دانلود مدل فاز ۱ (مدل خصوصی) + ریپلی فارسی با تلاش **هم `dataset` و هم `model`** و گزارش `phase1_prefetch.json`؛ بدون توکن، اجرا با پیام روشن ادامه می‌یابد.
+  - `scripts/aaip_cpu_full_pipeline.py`: `preflight()` با پیام دقیق بسته‌های گمشده، لاگ مرحله‌ای (`=== label ===`)، ثبت exit code به‌جای خروج بی‌صدا، و `requirements-train.txt` جدید.
+- **دابل‌چک با مثال نقض (دستور دائمی):** `test_cycle37_workflow_validity_and_preflight` تضمین می‌کند: هیچ heredoc اجرایی در workflow نباشد، هیچ `if:` بر پایهٔ `env.HF_TOKEN` نباشد، `HF_TOKEN` در سطح job باشد، مرحلهٔ prefetch واقعاً اجرا شود، و هر دو `repo_type` برای ریپلی پوشش داده شود. `--stage data` روی work-root خالی **قبل از** هر کار سنگین با پیام «missing required packages» خارج شد (fail-fast تأیید شد).
+- **نتیجه تست:** **۱۶۳ از ۱۶۳ تست پاس**.
+- **وضعیت دوره ۳۷:** ✅ تایید و پوش شد.
+

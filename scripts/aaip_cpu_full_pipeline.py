@@ -39,14 +39,39 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 
 DEFAULT_WORK = REPO_ROOT / "outputs" / "AAIP_Epistemic_CPU_v2"
 LLAMA_CPP_DIR = Path(os.environ.get("LLAMA_CPP_DIR", "/tmp/llama.cpp"))
-BUILD_TAG = "2026-11-30-script-cycle35"
+BUILD_TAG = "2026-11-30-script-cycle37"
 
 
 def log(msg: str) -> None:
     print(msg, flush=True)
 
 
-def run(cmd: list[str], *, env: dict[str, str] | None = None, check: bool = True) -> int:
+_OPTIONAL_MODULES = {
+    "sympy": "sympy", "fastapi": "fastapi", "uvicorn": "uvicorn", "pydantic": "pydantic",
+}
+
+
+def preflight() -> None:
+    """Fail fast with an actionable message instead of dying 20 minutes into training."""
+    import importlib.util
+
+    required = ["torch", "transformers", "peft", "yaml", "huggingface_hub", "gguf"]
+    missing = [m for m in required if importlib.util.find_spec(m) is None]
+    optional_missing = [m for m in _OPTIONAL_MODULES if importlib.util.find_spec(m) is None]
+    log(f"🔎 preflight: required={required} missing={missing}")
+    if optional_missing:
+        log(f"ℹ️ preflight: optional packages missing (not needed for training/eval): {optional_missing}")
+    if missing:
+        raise SystemExit(
+            "❌ missing required packages: " + ", ".join(missing)
+            + "\n   fix: pip install -r requirements-train.txt"
+        )
+
+
+def run(cmd: list[str], *, env: dict[str, str] | None = None, check: bool = True,
+        label: str = "") -> int:
+    if label:
+        log(f"\n=== {label} ===")
     log(">>> " + " ".join(str(c) for c in cmd))
     proc = subprocess.Popen(
         [str(c) for c in cmd],
@@ -60,8 +85,11 @@ def run(cmd: list[str], *, env: dict[str, str] | None = None, check: bool = True
     for line in proc.stdout:
         print(line, end="", flush=True)
     rc = proc.wait()
-    if check and rc != 0:
-        raise SystemExit(f"❌ command failed ({rc}): {' '.join(str(c) for c in cmd)}")
+    if rc != 0:
+        msg = f"{'❌' if check else '⚠️'} command exited {rc}: {' '.join(str(c) for c in cmd)}"
+        log(msg)
+        if check:
+            raise SystemExit(msg)
     return rc
 
 
@@ -121,7 +149,7 @@ def stage_data(p: dict[str, Path]) -> None:
     ]
     if p["phase1_replay"].exists():
         cmd += ["--external-persian-replay", str(p["phase1_replay"])]
-    run(cmd)
+    run(cmd, label="dataset builder")
     n = count_tool_rows(p["data"])
     log(f"📊 core_sft_train rows with <tool_call>: {n}")
     if n < 10:
@@ -162,7 +190,7 @@ def stage_train(p: dict[str, Path], *, force: bool) -> None:
         "--output-dir", str(p["core_lora"]),
         "--precision", "cpu",
         "--resume-from-checkpoint", "auto",
-    ])
+    ], label="Phase 6 SFT (train_sft)")
     run([
         sys.executable, "-m", "aaip.training.merge_export",
         "--base-model", str(base),
@@ -171,7 +199,7 @@ def stage_train(p: dict[str, Path], *, force: bool) -> None:
         "--stage", "phase2",
         "--dtypes", "float16",
         "--private",
-    ])
+    ], label="merge adapter -> merged_fp16")
     if not merged_is_valid(p["core_merged"]):
         raise SystemExit("❌ merge produced no safetensors weights")
     stamp.write_text(
@@ -364,6 +392,7 @@ def main() -> None:
     p = work_paths(Path(args.work_root).expanduser())
     p["work"].mkdir(parents=True, exist_ok=True)
     log(f"🏷️ AAIP CPU pipeline build: {BUILD_TAG}")
+    log(f"🐍 python {sys.version.split()[0]} | cwd {Path.cwd()}")
     log(f"📄 script: {Path(__file__).resolve()}")
     try:
         head = subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", "--short", "HEAD"],
@@ -382,6 +411,9 @@ def main() -> None:
         log(f"q4_gguf              = {(p['gguf'] / 'aaip-epistemic-core-0.5b-Q4_K_M.gguf').exists()}")
         log(f"gguf_lora            = {(p['gguf'] / 'AAIP-Adversarial-DoRA-r8-f16.gguf').exists()}")
         return
+
+    if args.stage in ("data", "train", "gguf", "phase7", "eval", "all"):
+        preflight()
 
     if args.stage in ("all", "data"):
         stage_data(p)
