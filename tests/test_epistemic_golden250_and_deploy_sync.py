@@ -252,6 +252,7 @@ def test_cycle29_cpu_run3_fixes() -> None:
         "--cont-batching",
         "RUN_SMOKE_15",
         "90-100% CPU is NORMAL",
+        "--jinja",
     ):
         assert needle in all_src, needle
 
