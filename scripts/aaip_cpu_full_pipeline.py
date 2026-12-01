@@ -39,7 +39,7 @@ sys.path.insert(0, str(REPO_ROOT / "src"))
 
 DEFAULT_WORK = REPO_ROOT / "outputs" / "AAIP_Epistemic_CPU_v2"
 LLAMA_CPP_DIR = Path(os.environ.get("LLAMA_CPP_DIR", "/tmp/llama.cpp"))
-BUILD_TAG = "2026-12-01-script-cycle39"
+BUILD_TAG = "2026-12-01-script-cycle40"
 
 
 def log(msg: str) -> None:
@@ -168,8 +168,19 @@ def stage_data(p: dict[str, Path]) -> None:
         raise SystemExit("❌ fewer than 10 tool trajectories -> tool routing cannot be learned")
 
 
+def _normalize_base_tokenizer(base_dir: Path) -> None:
+    """Fail here, in 1 second, not 40 minutes later inside AutoTokenizer (run #4)."""
+    if not base_dir.is_dir():
+        return
+    from aaip.training.hf_compat import normalize_tokenizer_config
+
+    report = normalize_tokenizer_config(base_dir)
+    log(f"🧬 tokenizer_config normalisation: {report['reason']}")
+
+
 def stage_train(p: dict[str, Path], *, force: bool) -> None:
     log("\n=== [2/6] Phase 6 SFT (tool schemas advertised) + merge ===")
+    _normalize_base_tokenizer(p["phase1_base"])
     stamp = stamp_path(p["work"])
     stats = training_stats(p["core_lora"])
     tr = stats.get("train_stats") or stats.get("tokenization_stats") or {}

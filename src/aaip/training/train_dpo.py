@@ -23,6 +23,7 @@ from typing import Any
 
 import yaml
 
+from aaip.training.hf_compat import load_tokenizer
 from aaip.training.loss_masking import ensure_qwen_pad_token
 from aaip.training.precision import resolve_precision_plan
 
@@ -170,7 +171,7 @@ def run_dpo_training(
         print(f"[AAIP] DPO CPU mode tuned: threads={n_threads}, dtype=float32, max_length={max_length}", flush=True)
     device = torch.device("cpu" if plan.use_cpu else "cuda")
 
-    tokenizer = AutoTokenizer.from_pretrained(base_model_id, use_fast=True)
+    tokenizer = load_tokenizer(base_model_id, use_fast=True)
     tokenizer.padding_side = "right"
     ensure_qwen_pad_token(tokenizer)
 
@@ -444,7 +445,7 @@ def run_sft_only_adapter_init(
         use_dora=bool(lcfg.get("use_dora", False)),
     )
 
-    tokenizer = AutoTokenizer.from_pretrained(base_model_id, use_fast=True)
+    tokenizer = load_tokenizer(base_model_id, use_fast=True)
     model = AutoModelForCausalLM.from_pretrained(base_model_id, torch_dtype=torch.float32)
     model = get_peft_model(model, lora_config)
     model.save_pretrained(str(resolved_out))

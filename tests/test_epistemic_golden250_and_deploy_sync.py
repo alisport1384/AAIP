@@ -697,3 +697,30 @@ def test_cycle39_pipeline_health_check_is_fail_fast_and_lora_flag_is_valid():
     assert "Phase 7 skipped" in src
     # and a blocked release gate must not be reported as success
     assert "AAIP_ALLOW_GATE_FAILURE" in src
+
+
+def test_cycle40_legacy_list_extra_special_tokens_is_normalized(tmp_path):
+    """Run #4 regression: the private Phase-1 tokenizer_config.json declares
+    `extra_special_tokens` as a LIST; transformers>=4.5x does `special_tokens.keys()` and dies
+    with AttributeError after 40 minutes of pipeline. The shim must repair the file in place and
+    keep every declared token."""
+    import json
+
+    from aaip.training.hf_compat import normalize_tokenizer_config
+
+    d = tmp_path / "base"
+    d.mkdir()
+    cfg = {
+        "tokenizer_class": "Qwen2Tokenizer",
+        "additional_special_tokens": ["<|im_start|>", "<|im_end|>"],
+        "extra_special_tokens": ["<|im_start|>", "<|im_end|>", "<|object_ref_start|>"],
+    }
+    (d / "tokenizer_config.json").write_text(json.dumps(cfg), encoding="utf-8")
+
+    report = normalize_tokenizer_config(d)
+    assert report["changed"] is True
+    fixed = json.loads((d / "tokenizer_config.json").read_text(encoding="utf-8"))
+    assert "extra_special_tokens" not in fixed
+    assert fixed["additional_special_tokens"] == ["<|im_start|>", "<|im_end|>", "<|object_ref_start|>"]
+    # idempotent: a second pass must not rewrite anything
+    assert normalize_tokenizer_config(d)["changed"] is False

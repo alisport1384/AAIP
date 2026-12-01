@@ -25,6 +25,7 @@ from aaip.training.loss_masking import (
     build_masked_example,
     ensure_qwen_pad_token,
 )
+from aaip.training.hf_compat import load_tokenizer
 from aaip.training.precision import PrecisionPlan, resolve_precision_plan
 
 
@@ -324,7 +325,8 @@ def run_training(
         print(f"[AAIP] CPU mode tuned: threads={n_threads}, dtype=float32 (zero emulated bf16 overhead)")
     print(f"[AAIP] Precision plan: {plan}")
 
-    tokenizer = AutoTokenizer.from_pretrained(base_model_id, use_fast=True)
+    # Phase-1 base may carry a legacy list-typed `extra_special_tokens` (see hf_compat).
+    tokenizer = load_tokenizer(base_model_id, use_fast=True)
     tokenizer.padding_side = "right"
     pad_token_id = ensure_qwen_pad_token(tokenizer)
     print(

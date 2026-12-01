@@ -593,6 +593,26 @@
 
 ---
 
+## دوره ۴۰ — کرش ۴۰ دقیقه‌ای `AutoTokenizer` روی توکنایزر بیس خصوصی (run #4)
+
+**مثال نقض:** اجرای #4 با همان کامیت‌های «درست‌شده» هم شکست خورد، ولی نه به‌خاطر مدل:
+`outputs/.../phase1_persian_base_hf/tokenizer_config.json` فیلد `extra_special_tokens` را **به شکل لیست** ذخیره کرده
+(میراث نسخه‌های قدیمی)، و `transformers 4.57.6` در `_set_model_specific_special_tokens` آن را dict فرض می‌کند:
+```
+AttributeError: 'list' object has no attribute 'keys'   (tokenization_utils_base.py:1210)
+```
+یعنی ۴۰ دقیقه صرف ساخت دیتاست شد و بعد در اولین خط لود توکنایزر مرد. عارضه در **آرتیفکت** است نه در کد ما،
+و پین کردن `transformers` به نسخهٔ قدیمی راه‌حل درستی نیست.
+
+تغییرها:
+- `src/aaip/training/hf_compat.py` (جدید): `normalize_tokenizer_config()` فایل را **درجا** اصلاح می‌کند
+  (لیست → `additional_special_tokens` با حفظ همهٔ توکن‌ها، حذف فیلد ناسازگار) و `load_tokenizer()` فقط در صورت
+  بروز همان `AttributeError` دوباره تلاش می‌کند (idempotent).
+- `train_sft`, `train_dpo`, `merge_export` از `load_tokenizer` استفاده می‌کنند.
+- `scripts/aaip_cpu_full_pipeline.py`: `_normalize_base_tokenizer(p["phase1_base"])` در ابتدای مرحلهٔ آموزش،
+  تا خرابی در ۱ ثانیه دیده شود نه در دقیقهٔ ۴۰. `BUILD_TAG = 2026-12-01-script-cycle40`.
+- تست `test_cycle40_legacy_list_extra_special_tokens_is_normalized` ⇒ **۱۶۷ تست**.
+
 ## دوره ۳۹ — ریشهٔ صفر بودن `tool_routing` پیدا و رفع شد (2026-12-01)
 
 **مثال نقض (اثبات با توکنایزر واقعی Qwen2.5):** با `max_seq_length: 1536` فقط **۶۹ از ۱۴۹** ردیف زنده می‌ماند و **۸۰ ردیف** حذف می‌شود؛ هر ۸۰ ردیف حذف‌شده دقیقاً همان ردیف‌هایی هستند که `<tool_call>` دارند

@@ -92,6 +92,7 @@ def merge_and_export(
     from peft import PeftModel
     from transformers import AutoModelForCausalLM, AutoTokenizer
 
+    from aaip.training.hf_compat import load_tokenizer
     from aaip.training.loss_masking import ensure_qwen_pad_token
     from aaip.training.model_card import write_and_validate_model_card
 
@@ -107,7 +108,7 @@ def merge_and_export(
     out_root.mkdir(parents=True, exist_ok=True)
 
     # Always reload clean base tokenizer so training-only modifications can never leak.
-    tokenizer = AutoTokenizer.from_pretrained(base_model_id, use_fast=True)
+    tokenizer = load_tokenizer(base_model_id, use_fast=True)
     ensure_qwen_pad_token(tokenizer)
 
     tf_major = int(transformers.__version__.split(".", 1)[0])
