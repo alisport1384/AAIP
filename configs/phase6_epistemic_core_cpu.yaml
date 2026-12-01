@@ -17,10 +17,13 @@ project:
 
 model:
   base_model_id: Qwen/Qwen2.5-0.5B-Instruct
-  # 3072 is REQUIRED once the 6+1 tool schemas are advertised: the JSON schemas alone add
-  # ~900 tokens, so at 1536 the trainer dropped 81/149 rows (54%) - and the dropped ones were
-  # exactly the long multi-turn TOOL trajectories (that is why tool routing stayed at 0%).
-  # Compensate the extra compute with 2 epochs instead of 3 (see below).
+  # Measured with the real Qwen2.5 tokenizer on the real dataset (core_sft_train.jsonl):
+  #   schema block alone .......... 1283 tokens  (7 tool schemas are re-sent per request)
+  #   tool rows ....... median 2001, p90 2324, max 2390 tokens
+  #   plain rows ...... median  573,          max 1087 tokens
+  #   max_seq_length 1536 -> 69/149 kept (ALL 80 tool rows dropped)  <-- run #3, tool_routing 0%
+  #   max_seq_length 2048 -> 119/149     2304 -> 141/149     2560 -> 149/149
+  # 3072 costs NOTHING today (every row is <= 2390) and leaves headroom for longer future prompts.
   max_seq_length: 3072
 
 lora:
