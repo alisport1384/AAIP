@@ -381,3 +381,45 @@ def test_cycle31_cache_fingerprint_and_tool_plumbing() -> None:
     _, stats = render_training_texts(tok, rows)
     assert stats["rows_with_tool_calls"] == 1 and stats["rows_rendered_with_tools"] == 1
     assert tok.calls[0] > 0 and tok.calls[1] == 0
+
+
+def test_cycle32_probe_signals_and_auto_retrain_notebook() -> None:
+    """Cycle 32 (`log-7.txt`, Run 8): the probe reported a non-existent `/props` field.
+
+    `n_tools` is not part of llama.cpp's `/props`; tools are supplied per request. The old
+    warning therefore claimed "`--jinja` is missing" while `jinja_tool_template=True`.
+    """
+    import inspect
+    import re as _re
+
+    from aaip.eval.golden_250_runner import _probe_server_tools, _generate_via_openai_endpoint
+
+    probe_src = inspect.getsource(_probe_server_tools)
+    assert "chat_template_has_tool_call" in probe_src
+    assert '"n_tools"' not in probe_src and "props.get(\"n_tools\")" not in probe_src
+
+    gen_src = inspect.getsource(_generate_via_openai_endpoint)
+    assert "parallel_tool_calls" in gen_src
+    # tools must be re-sent on the continuation turn too (llama.cpp validates tool history)
+    assert "if tool_schemas:" in gen_src, "tools must not be limited to the first turn"
+
+    # Notebook must be able to retrain Phase 6 fully automatically (no manual shell commands).
+    repo_root = Path(__file__).resolve().parents[1]
+    nb = json.loads(
+        (repo_root / "notebooks" / "aaip_ultimate_cpu_only_e2e.ipynb").read_text(encoding="utf-8")
+    )
+    src = "\n".join("".join(c.get("source", [])) for c in nb["cells"])
+    for needle in (
+        "AUTO_RETRAIN_PHASE6",
+        "_backup_",
+        "rows_with_tool_call",
+        "_CORE_MERGED_MTIME",
+        "removed stale core GGUF",
+    ):
+        assert needle in src, needle
+
+    # Training must auto-advertise tool schemas for <tool_call> trajectories.
+    from aaip.training.train_sft import _row_needs_tool_schemas
+
+    assert _row_needs_tool_schemas([{"role": "tool", "content": "<tool_response>ok</tool_response>"}])
+    assert not _row_needs_tool_schemas([{"role": "assistant", "content": "سلام"}])

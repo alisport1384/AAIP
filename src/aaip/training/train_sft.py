@@ -147,8 +147,18 @@ def _tokenize_split(
 
     verified_plain = False
     verified_with_tools = False
+    rows_with_tool_calls = 0
+    rows_with_advertised_tools = 0
     for row in rows:
         row_tools = row.get("tools") or None
+        # Cycle 32: a trajectory whose assistant turn contains `<tool_call>` MUST be rendered with
+        # the frozen 6+1 schemas, otherwise the model is trained to emit tool JSON that was never
+        # offered — the documented root cause of the 0% `multi_engine_and_bash` Golden-250 score.
+        if not row_tools and _row_needs_tool_schemas(row.get("messages") or []):
+            row_tools = _default_tool_schemas()
+            rows_with_tool_calls += 1
+        if row_tools:
+            rows_with_advertised_tools += 1
         do_verify = False
         if verify_first:
             if row_tools and not verified_with_tools:
@@ -179,12 +189,36 @@ def _tokenize_split(
         "total_tokens": total_tokens,
         "supervised_assistant_tokens": total_supervised,
         "supervised_token_ratio": round(ratio, 4),
+        "rows_with_advertised_tool_schemas": rows_with_advertised_tools,
+        "rows_auto_given_tool_schemas": rows_with_tool_calls,
     }
     return features, stats
 
 
 
-_TOOL_HINT_RE = __import__("re").compile(r"<tool_call>|tool_call|ابزار", __import__("re").IGNORECASE)
+_TOOL_HINT_RE = __import__("re").compile(r"<tool_call>|<tool_response>", __import__("re").IGNORECASE)
+_TOOL_SCHEMAS_CACHE: list[dict[str, Any]] | None = None
+
+
+def _row_needs_tool_schemas(messages: list[dict[str, Any]]) -> bool:
+    """True when any assistant/tool turn references the AAIP tool protocol."""
+    for m in messages:
+        role = str(m.get("role"))
+        content = m.get("content")
+        if role in ("assistant", "tool") and _TOOL_HINT_RE.search(str(content or "")):
+            return True
+        if m.get("tool_calls"):
+            return True
+    return False
+
+
+def _default_tool_schemas() -> list[dict[str, Any]]:
+    global _TOOL_SCHEMAS_CACHE
+    if _TOOL_SCHEMAS_CACHE is None:
+        from aaip.tools.contracts import get_read_only_tools
+
+        _TOOL_SCHEMAS_CACHE = get_read_only_tools(include_ask_user=False)
+    return _TOOL_SCHEMAS_CACHE
 
 
 def render_training_texts(

@@ -664,18 +664,32 @@ def _cache_signature(
 
 
 def _probe_server_tools(base_url: str) -> dict[str, Any]:
-    """Ask llama-server how many tools it actually advertised (`GET /props`)."""
-    info: dict[str, Any] = {"reached": False, "n_tools": None, "jinja_template": None}
+    """Inspect what llama-server actually loaded (chat template + tool support).
+
+    IMPORTANT correction (Cycle 32): `n_tools` is **not** a `/props` field. Tools are supplied
+    per request in the `tools=` array, and the server renders them through the model's Jinja
+    template. Run 7 (`log-7.txt`) printed `n_tools=0` and a misleading "`--jinja` is missing"
+    warning while the template was in fact tool-capable. We now report the real signals:
+      * `chat_template_has_tool_call` -> template renders `<tool_call>` blocks
+      * `chat_template_tool_use`     -> server exposes a separate tool-use template
+    """
+    info: dict[str, Any] = {
+        "reached": False,
+        "chat_template_has_tool_call": None,
+        "chat_template_tool_use": None,
+        "format": None,
+    }
     try:
         with urllib.request.urlopen(f"{base_url.rstrip('/')}/props", timeout=10) as resp:
             props = json.loads(resp.read().decode("utf-8", errors="replace"))
         info["reached"] = True
-        info["n_tools"] = props.get("n_tools", len(props.get("tools") or []) or 0)
-        chat_template = str(props.get("chat_template") or "")
-        # llama-server adds a tool-calling branch to the template only when `--jinja` is on.
-        info["jinja_template"] = ("tools" in chat_template) or ("<tool_call>" in chat_template)
+        tmpl = str(props.get("chat_template") or "")
+        tool_tmpl = str(props.get("chat_template_tool_use") or "")
+        info["chat_template_has_tool_call"] = ("<tool_call>" in tmpl) or ("tools" in tmpl)
+        info["chat_template_tool_use"] = bool(tool_tmpl) or None
+        info["format"] = props.get("chat_template_tool_use_name") or props.get("format")
         info["model_path"] = props.get("model_path")
-    except Exception as exc:  # never fail an eval because diagnostics are unavailable
+    except Exception as exc:  # diagnostics must never break an evaluation
         info["error"] = repr(exc)[:200]
     return info
 
@@ -712,9 +726,10 @@ def _generate_via_openai_endpoint(
             "repeat_penalty": 1.08,
             "cache_prompt": True,
         }
-        if tool_schemas and len(messages) <= 2:
+        if tool_schemas:
             payload["tools"] = tool_schemas
             payload["tool_choice"] = "auto"
+            payload["parallel_tool_calls"] = False
         req = urllib.request.Request(
             endpoint,
             data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -864,13 +879,15 @@ def main() -> None:
         server_info = _probe_server_tools(args.llm_base_url)
         print(
             f"[AAIP-GOLDEN] server: reached={server_info['reached']} "
-            f"n_tools={server_info['n_tools']} jinja_tool_template={server_info['jinja_template']}",
+            f"tool_call_template={server_info['chat_template_has_tool_call']} "
+            f"tool_use_template={server_info['chat_template_tool_use']} "
+            f"format={server_info['format']}",
             flush=True,
         )
-        if native_tools and not server_info.get("n_tools"):
+        if native_tools and server_info.get("reached") and not server_info.get("chat_template_has_tool_call"):
             print(
-                "[AAIP-GOLDEN] ⚠️ server exposes 0 tool schemas -> `--jinja` is likely missing; "
-                "routing will be measurably blind.",
+                "[AAIP-GOLDEN] ⚠️ chat template has no <tool_call> support -> routing cannot be "
+                "measured. Rebuild llama-server / pass --jinja --chat-template-file.",
                 flush=True,
             )
         sig = _cache_signature(
