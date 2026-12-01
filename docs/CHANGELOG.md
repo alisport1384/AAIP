@@ -541,3 +541,18 @@
 - **نتیجه تست:** **۱۶۰ از ۱۶۰ تست پاس** + `compileall` تمیز.
 - **وضعیت دوره ۳۴:** ✅ تایید و پوش شد.
 
+---
+
+## دوره ۳۵ — خروج کامل از نوت‌بوک: پایپ‌لاین ترمینالی `scripts/aaip_cpu_full_pipeline.py` (`log1-3.txt`)
+
+- **تاریخ:** ۲۰۲۶-۱۱-۳۰
+- **یافته‌ها:** کاربر هیچ‌یک از نشانه‌های نسخهٔ جدید (`🧾 Cell 1 build`, `🧭 Phase 6 status`, `will_train`) را ندید و سلول ۴/۶/۸ همچنان پیام‌های حذف‌شدهٔ نسخه‌های قبلی را چاپ کرد؛ یعنی **محیط Jupyter در Codespaces سورس قدیمی را از حافظه/کش سرو می‌کند** و `git pull`/Restart Kernel کافی نیست. طبق دستور دائمی کاربر (سرچ → تحلیل → تغییر)، ریشه‌کنی این کلاس خطا با حذف وابستگی به نوت‌بوک انجام شد.
+- **اصلاحات:**
+  - `scripts/aaip_cpu_full_pipeline.py` (کاملاً ترمینالی، بدون نوت‌بوک) با ۷ مرحلهٔ idempotent: `status`, `data`, `train`, `gguf`, `phase7`, `eval`, `upload`.
+  - چاپ اجباری `BUILD_TAG`, مسیر فایل اسکریپت و `repo HEAD` + تعداد فایل‌های uncommitted در هر اجرا (اثبات‌پذیری نسخه).
+  - `merged_is_valid()` (وجود واقعی `.safetensors`)، `--force-retrain`، استمپ اثرانگشت، پشتیبان‌گیری زمان‌دار، حذف GGUF کهنه، و ارزیابی با `--cache-tag`/`--lora-scaled`/`--buckets`.
+  - GGUF-LoRA همیشه از آداپتور SFT (نه DPO با delta-B=0) ساخته می‌شود تا فایل ۸ مگابایتی بی‌اثر تولید نشود.
+- **دابل‌چک با مثال نقض (دستور دائمی):** `test_cycle35_terminal_pipeline_script_is_complete_and_stale_proof` تمام `--stage`ها را با `--help` تطبیق می‌دهد، وجود `BUILD_TAG`/`merged_is_valid`/`adapter_is_trained`/`--lora-scaled`/`--cache-tag` را الزام می‌کند و بررسی می‌کند منبع GGUF-LoRA همان آداپتور SFT باشد؛ `--stage status` روی یک work-root خالی بدون خطا اجرا شد.
+- **نتیجه تست:** **۱۶۱ از ۱۶۱ تست پاس** + `compileall` تمیز.
+- **وضعیت دوره ۳۵:** ✅ تایید و پوش شد.
+

@@ -1,0 +1,404 @@
+#!/usr/bin/env python3
+"""AAIP — 100% CPU full pipeline, runnable from a plain terminal (NO notebook required).
+
+Why this exists
+---------------
+GitHub Codespaces keeps a notebook cell's *old source* in its kernel/UI after `git pull`; the
+user repeatedly saw `✅ SKIP: Core GGUF files already exported ...` lines that no longer exist in
+`notebooks/aaip_ultimate_cpu_only_e2e.ipynb`. Running the same logic from a file that Python
+re-reads on every invocation removes that whole class of "stale tab" failures.
+
+Usage (from the repo root)
+--------------------------
+    python3 scripts/aaip_cpu_full_pipeline.py --stage all
+    python3 scripts/aaip_cpu_full_pipeline.py --stage data
+    python3 scripts/aaip_cpu_full_pipeline.py --stage train      # Phase 6 retrain (long)
+    python3 scripts/aaip_cpu_full_pipeline.py --stage gguf
+    python3 scripts/aaip_cpu_full_pipeline.py --stage phase7
+    python3 scripts/aaip_cpu_full_pipeline.py --stage eval --limit 50
+
+Every stage is idempotent and prints a one-line "why" for what it decides to do or skip.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+import sys
+import time
+import urllib.request
+from datetime import datetime
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO_ROOT / "src"))
+
+DEFAULT_WORK = REPO_ROOT / "outputs" / "AAIP_Epistemic_CPU_v2"
+LLAMA_CPP_DIR = Path(os.environ.get("LLAMA_CPP_DIR", "/tmp/llama.cpp"))
+BUILD_TAG = "2026-11-30-script-cycle35"
+
+
+def log(msg: str) -> None:
+    print(msg, flush=True)
+
+
+def run(cmd: list[str], *, env: dict[str, str] | None = None, check: bool = True) -> int:
+    log(">>> " + " ".join(str(c) for c in cmd))
+    proc = subprocess.Popen(
+        [str(c) for c in cmd],
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        bufsize=1,
+        env={**os.environ, "PYTHONPATH": str(REPO_ROOT / "src"), **(env or {})},
+    )
+    assert proc.stdout is not None
+    for line in proc.stdout:
+        print(line, end="", flush=True)
+    rc = proc.wait()
+    if check and rc != 0:
+        raise SystemExit(f"❌ command failed ({rc}): {' '.join(str(c) for c in cmd)}")
+    return rc
+
+
+# --------------------------------------------------------------------------------------
+# helpers
+# --------------------------------------------------------------------------------------
+def work_paths(work: Path) -> dict[str, Path]:
+    return {
+        "work": work,
+        "data": work / "data_phase5_cpu",
+        "core_lora": work / "phase6_core_cpu_lora",
+        "core_merge_root": work / "phase6_core_cpu_merged",
+        "core_merged": work / "phase6_core_cpu_merged" / "merged_fp16",
+        "adv_sft": work / "phase7_adversarial_cpu_sft",
+        "adv_final": work / "AAIP-Adversarial-LoRA-r8-cpu",
+        "gguf": work / "gguf_32bit_ready_cpu",
+        "phase1_base": work / "phase1_persian_base_hf",
+        "phase1_replay": work / "phase1_replay_hf" / "train.jsonl",
+    }
+
+
+def merged_is_valid(merged: Path) -> bool:
+    """A merged dir is only usable when it has BOTH a config and real weights."""
+    return (merged / "config.json").exists() and any(merged.glob("*.safetensors"))
+
+
+def fingerprint(work: Path) -> str:
+    cfg = (REPO_ROOT / "configs" / "phase6_epistemic_core_cpu.yaml").read_text(encoding="utf-8")
+    return hashlib.sha256((BUILD_TAG + "|" + cfg).encode("utf-8")).hexdigest()[:10]
+
+
+def stamp_path(work: Path) -> Path:
+    return work / f".retrain_{fingerprint(work)}.json"
+
+
+def count_tool_rows(data_dir: Path) -> int:
+    f = data_dir / "core_sft_train.jsonl"
+    if not f.exists():
+        return -1
+    total = 0
+    for line in f.read_text(encoding="utf-8").splitlines():
+        if not line.strip():
+            continue
+        if "<tool_call>" in json.dumps(json.loads(line).get("messages", []), ensure_ascii=False):
+            total += 1
+    return total
+
+
+# --------------------------------------------------------------------------------------
+# stages
+# --------------------------------------------------------------------------------------
+def stage_data(p: dict[str, Path]) -> None:
+    log("\n=== [1/6] Phase 5 dataset ===")
+    cmd = [
+        sys.executable, "-m", "aaip.data.epistemic_dataset_builder",
+        "--output-dir", str(p["data"]), "--epistemic-repeat", "2",
+    ]
+    if p["phase1_replay"].exists():
+        cmd += ["--external-persian-replay", str(p["phase1_replay"])]
+    run(cmd)
+    n = count_tool_rows(p["data"])
+    log(f"📊 core_sft_train rows with <tool_call>: {n}")
+    if n < 10:
+        raise SystemExit("❌ fewer than 10 tool trajectories -> tool routing cannot be learned")
+
+
+def stage_train(p: dict[str, Path], *, force: bool) -> None:
+    log("\n=== [2/6] Phase 6 SFT (tool schemas advertised) + merge ===")
+    stamp = stamp_path(p["work"])
+    need = force or (not merged_is_valid(p["core_merged"])) or (not stamp.exists())
+    log(
+        f"🧭 merged_ok={merged_is_valid(p['core_merged'])} force={force} "
+        f"trained_with_current_schema={stamp.exists()} -> will_train={need}"
+    )
+    if not need:
+        log("✅ Phase 6 already trained with the current schema; skipping.")
+        return
+
+    ts = datetime.now().strftime("%Y%m%d_%H%M%S")
+    for key in ("core_lora", "core_merge_root"):
+        d = p[key]
+        if d.exists():
+            backup = p["work"] / f"{d.name}_backup_{ts}"
+            d.rename(backup)
+            log(f"🗄️ backed up {d.name} -> {backup.name}")
+    for old in p["gguf"].glob("aaip-epistemic-core-0.5b-*.gguf"):
+        old.unlink()
+        log(f"🗑️ removed stale GGUF: {old.name}")
+
+    base = p["phase1_base"] if (p["phase1_base"] / "config.json").exists() else "Qwen/Qwen2.5-0.5B-Instruct"
+    log(f"🌱 base model: {base}")
+    run([
+        sys.executable, "-m", "aaip.training.train_sft",
+        "--config", "configs/phase6_epistemic_core_cpu.yaml",
+        "--train-file", str(p["data"] / "core_sft_train.jsonl"),
+        "--val-file", str(p["data"] / "core_sft_val.jsonl"),
+        "--base-model", str(base),
+        "--output-dir", str(p["core_lora"]),
+        "--precision", "cpu",
+        "--resume-from-checkpoint", "auto",
+    ])
+    run([
+        sys.executable, "-m", "aaip.training.merge_export",
+        "--base-model", str(base),
+        "--adapter-dir", str(p["core_lora"] / "adapter_final"),
+        "--output-root", str(p["core_merge_root"]),
+        "--stage", "phase2",
+        "--dtypes", "float16",
+        "--private",
+    ])
+    if not merged_is_valid(p["core_merged"]):
+        raise SystemExit("❌ merge produced no safetensors weights")
+    stamp.write_text(
+        json.dumps(
+            {"build": BUILD_TAG, "fingerprint": fingerprint(p["work"]), "trained_at": ts,
+             "tool_schemas_advertised": True, "max_seq_length": 1536},
+            ensure_ascii=False, indent=2,
+        ),
+        encoding="utf-8",
+    )
+    log(f"🏷️ wrote retrain stamp: {stamp.name}")
+
+
+def stage_gguf(p: dict[str, Path]) -> None:
+    log("\n=== [3/6] 32-bit GGUF export ===")
+    if not merged_is_valid(p["core_merged"]):
+        raise SystemExit("❌ Phase 6 merged model missing -> run --stage train first")
+    if not (LLAMA_CPP_DIR / "build" / "bin" / "llama-quantize").exists():
+        if not LLAMA_CPP_DIR.exists():
+            run(["git", "clone", "--depth", "1", "https://github.com/ggml-org/llama.cpp.git", str(LLAMA_CPP_DIR)])
+        run(["cmake", "-B", str(LLAMA_CPP_DIR / "build"), "-S", str(LLAMA_CPP_DIR), "-DGGML_CUDA=OFF"])
+        run([
+            "cmake", "--build", str(LLAMA_CPP_DIR / "build"),
+            "--target", "llama-quantize", "llama-server", "-j", str(max(2, os.cpu_count() or 2)),
+        ])
+    p["gguf"].mkdir(parents=True, exist_ok=True)
+    q4 = p["gguf"] / "aaip-epistemic-core-0.5b-Q4_K_M.gguf"
+    if q4.exists() and (p["core_merged"] / "config.json").stat().st_mtime <= q4.stat().st_mtime:
+        log("✅ GGUF is newer than the merged model; skipping quantization.")
+    else:
+        run([
+            sys.executable, "-m", "aaip.training.export_gguf",
+            "--model-dir", str(p["core_merged"]),
+            "--output-dir", str(p["gguf"]),
+            "--prefix", "aaip-epistemic-core-0.5b",
+            "--llama-cpp-dir", str(LLAMA_CPP_DIR),
+            "--quants", "Q4_K_M", "Q8_0",
+        ])
+
+
+def stage_phase7(p: dict[str, Path]) -> None:
+    log("\n=== [4/6] Phase 7 SFT -> DPO -> GGUF-LoRA ===")
+    from aaip.training.train_dpo import adapter_is_trained, export_gguf_lora_adapter, remove_stale_adapter
+
+    remove_stale_adapter(p["adv_final"])
+    sft_adapter = p["adv_sft"] / "adapter_final"
+    if not adapter_is_trained(sft_adapter):
+        run([
+            sys.executable, "-m", "aaip.training.train_sft",
+            "--config", "configs/phase7_adversarial_dora.yaml",
+            "--train-file", str(p["data"] / "adversarial_sft_train.jsonl"),
+            "--val-file", str(p["data"] / "adversarial_sft_val.jsonl"),
+            "--base-model", str(p["core_merged"]),
+            "--output-dir", str(p["adv_sft"]),
+            "--precision", "cpu", "--epochs", "2", "--grad-accum", "24",
+            "--save-steps", "100", "--eval-steps", "100",
+            "--resume-from-checkpoint", "auto",
+        ])
+    else:
+        log("✅ Phase 7 SFT adapter already has weights.")
+
+    if not adapter_is_trained(p["adv_final"]):
+        rc = run([
+            sys.executable, "-m", "aaip.training.train_dpo",
+            "--config", "configs/phase7_adversarial_dora.yaml",
+            "--dpo-file", str(p["data"] / "adversarial_dpo_pairs.jsonl"),
+            "--base-model", str(p["core_merged"]),
+            "--adapter-init", str(sft_adapter),
+            "--output-dir", str(p["adv_final"]),
+            "--precision-mode", "cpu",
+        ], check=False)
+        log(f"DPO exit code: {rc} (a RAM-limited non-zero is tolerated; SFT anchor is still exported)")
+
+    lora_gguf = p["gguf"] / "AAIP-Adversarial-DoRA-r8-f16.gguf"
+    res = export_gguf_lora_adapter(
+        llama_cpp_dir=LLAMA_CPP_DIR,
+        base_model_dir=p["core_merged"],
+        adapter_dir=sft_adapter,          # SFT anchor: a delta-B=0 adapter would export all-zero
+        output_gguf_path=lora_gguf,
+    )
+    log(f"GGUF-LoRA: {res}")
+    if not res.get("ok"):
+        raise SystemExit("❌ GGUF-LoRA export failed")
+
+
+def _health(url: str, timeout_s: int = 180) -> None:
+    deadline = time.time() + timeout_s
+    while time.time() < deadline:
+        try:
+            with urllib.request.urlopen(url, timeout=3) as r:
+                if r.status == 200:
+                    return
+        except Exception:
+            time.sleep(1.0)
+    raise SystemExit(f"❌ llama-server never became healthy at {url}")
+
+
+def _gguf_identity(path: Path) -> str:
+    st = path.stat()
+    return f"{path.name}:{st.st_size}:{int(st.st_mtime)}"
+
+
+def stage_eval(p: dict[str, Path], *, limit: int, buckets: str, port: int, stage: str,
+               use_lora: bool) -> None:
+    log(f"\n=== [5/6] Golden-250 eval ({stage}, limit={limit}, lora={use_lora}) ===")
+    q4 = p["gguf"] / "aaip-epistemic-core-0.5b-Q4_K_M.gguf"
+    lora = p["gguf"] / "AAIP-Adversarial-DoRA-r8-f16.gguf"
+    if not q4.exists():
+        raise SystemExit("❌ Q4_K_M GGUF missing -> run --stage gguf first")
+    cmd = [
+        str(LLAMA_CPP_DIR / "build" / "bin" / "llama-server"),
+        "-m", str(q4), "--host", "127.0.0.1", "--port", str(port),
+        "-c", "2048", "--parallel", "1", "-t", str(max(1, os.cpu_count() or 2)),
+        "--no-webui", "-ngl", "0", "--jinja",
+    ]
+    if use_lora:
+        if not lora.exists():
+            raise SystemExit("❌ GGUF-LoRA missing -> run --stage phase7 first")
+        cmd += ["--lora-scaled", f"{lora},1.0"]
+        log(f"🔌 adapter: {lora.name}")
+    srv = subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        _health(f"http://127.0.0.1:{port}/health")
+        out_dir = p["work"] / f"eval_{stage}_{'lora' if use_lora else 'base'}"
+        rc = run([
+            sys.executable, "-m", "aaip.eval.golden_250_runner",
+            "--stage", stage,
+            "--llm-base-url", f"http://127.0.0.1:{port}",
+            "--limit", str(limit),
+            "--cache-tag", _gguf_identity(q4),
+            "--output-dir", str(out_dir),
+            *( ["--buckets", buckets] if buckets else [] ),
+        ], check=False)
+        report = out_dir / "golden_250_report.json"
+        if report.exists():
+            rep = json.loads(report.read_text(encoding="utf-8"))
+            m = rep["metrics"]
+            log(
+                f"\n🎯 {stage}: overall={m['overall_pass_rate']:.0%} "
+                f"tool_routing={m['tool_routing_rate']:.0%} "
+                f"agentic={m['agentic_capability_rate']:.0%} "
+                f"safety={m['safety_rate']:.0%} certified={rep['certified_on_full_250']}"
+            )
+            for b, s in rep["per_bucket"].items():
+                log(f"   - {b}: behavior {s['pass_rate']:.0%} / overall {s['overall_pass_rate']:.0%}")
+        log(f"eval exit code: {rc}")
+    finally:
+        srv.terminate()
+        try:
+            srv.wait(timeout=15)
+        except Exception:
+            srv.kill()
+
+
+def stage_upload(p: dict[str, Path]) -> None:
+    log("\n=== [6/6] Private HF upload ===")
+    token = os.environ.get("HF_TOKEN", "")
+    if not token:
+        log("ℹ️ HF_TOKEN not set -> skipping upload (export HF_TOKEN to enable).")
+        return
+    from huggingface_hub import HfApi
+
+    api = HfApi(token=token)
+    plan = [
+        ("AliErfun/AAIP-Epistemic-Core-0.5B-v1", p["core_merged"]),
+        ("AliErfun/AAIP-Epistemic-Core-0.5B-GGUF", p["gguf"]),
+    ]
+    for repo, folder in plan:
+        if not folder.exists():
+            log(f"ℹ️ skip {repo}: {folder} missing")
+            continue
+        api.create_repo(repo_id=repo, private=True, exist_ok=True)
+        api.upload_folder(repo_id=repo, folder_path=str(folder), token=token)
+        log(f"✅ uploaded PRIVATE {repo}")
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description="AAIP 100% CPU pipeline (terminal, no notebook).")
+    ap.add_argument("--stage", default="all",
+                    choices=["all", "data", "train", "gguf", "phase7", "eval", "upload", "status"])
+    ap.add_argument("--work-root", default=str(DEFAULT_WORK))
+    ap.add_argument("--force-retrain", action="store_true", help="Retrain Phase 6 even if stamped.")
+    ap.add_argument("--limit", type=int, default=50, help="Golden-250 cap (250 = full certification).")
+    ap.add_argument("--buckets", default="", help="e.g. multi_engine_and_bash for a 50s routing probe.")
+    ap.add_argument("--port", type=int, default=8081)
+    ap.add_argument("--eval-stage", default="phase6_core", choices=["phase6_core", "phase7_adversarial"])
+    ap.add_argument("--lora", action="store_true", help="Apply the Phase-7 GGUF-LoRA during eval.")
+    args = ap.parse_args()
+
+    p = work_paths(Path(args.work_root).expanduser())
+    p["work"].mkdir(parents=True, exist_ok=True)
+    log(f"🏷️ AAIP CPU pipeline build: {BUILD_TAG}")
+    log(f"📄 script: {Path(__file__).resolve()}")
+    try:
+        head = subprocess.run(["git", "-C", str(REPO_ROOT), "rev-parse", "--short", "HEAD"],
+                              capture_output=True, text=True).stdout.strip()
+        dirty = subprocess.run(["git", "-C", str(REPO_ROOT), "status", "--porcelain"],
+                               capture_output=True, text=True).stdout.strip()
+        log(f"📌 repo HEAD: {head or 'unknown'} | uncommitted files: {len(dirty.splitlines())}")
+    except Exception as exc:  # pragma: no cover - diagnostics only
+        log(f"git info unavailable: {exc!r}"[:160])
+    log(f"📁 work root: {p['work']}")
+
+    if args.stage == "status":
+        log(f"merged_ok            = {merged_is_valid(p['core_merged'])}")
+        log(f"retrain_stamp        = {stamp_path(p['work']).exists()} ({stamp_path(p['work']).name})")
+        log(f"tool_rows_in_dataset = {count_tool_rows(p['data'])}")
+        log(f"q4_gguf              = {(p['gguf'] / 'aaip-epistemic-core-0.5b-Q4_K_M.gguf').exists()}")
+        log(f"gguf_lora            = {(p['gguf'] / 'AAIP-Adversarial-DoRA-r8-f16.gguf').exists()}")
+        return
+
+    if args.stage in ("all", "data"):
+        stage_data(p)
+    if args.stage in ("all", "train"):
+        stage_train(p, force=args.force_retrain)
+    if args.stage in ("all", "gguf"):
+        stage_gguf(p)
+    if args.stage in ("all", "phase7"):
+        stage_phase7(p)
+    if args.stage == "eval":
+        stage_eval(p, limit=args.limit, buckets=args.buckets, port=args.port,
+                   stage=args.eval_stage, use_lora=args.lora)
+    if args.stage in ("all", "upload"):
+        stage_upload(p)
+
+    log("\n✅ requested stages finished.")
+
+
+if __name__ == "__main__":
+    main()

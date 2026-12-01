@@ -511,3 +511,33 @@ def test_cycle34_cli_parses_every_flag_used_by_the_notebook() -> None:
     ) == _cache_signature(
         stage="phase6_core", system_prompt="s", model_name="m", limit=5, native_tools=True, cache_tag=""
     )
+
+
+def test_cycle35_terminal_pipeline_script_is_complete_and_stale_proof() -> None:
+    """Cycle 35: Codespaces kept re-running OLD notebook source after `git pull`.
+
+    Fix: the whole CPU pipeline also exists as a plain Python script that the interpreter
+    re-reads on every invocation, so no kernel/UI cache can serve stale code.
+    """
+    import subprocess
+    import sys
+
+    repo_root = Path(__file__).resolve().parents[1]
+    script = repo_root / "scripts" / "aaip_cpu_full_pipeline.py"
+    assert script.exists()
+
+    env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "PYTHONPATH": str(repo_root / "src")}
+    out = subprocess.run(
+        [sys.executable, str(script), "--help"], capture_output=True, text=True,
+        cwd=repo_root, env=env,
+    )
+    assert out.returncode == 0, out.stderr
+    for stage in ("data", "train", "gguf", "phase7", "eval", "upload", "status"):
+        assert stage in out.stdout, stage
+
+    src = script.read_text(encoding="utf-8")
+    # Must be stale-proof (self-reported build id) and honest about merging/adapters.
+    for needle in ("BUILD_TAG", "merged_is_valid", "adapter_is_trained", "--lora-scaled", "--cache-tag"):
+        assert needle in src, needle
+    # A delta-B=0 adapter must never be the GGUF-LoRA source.
+    assert 'adapter_dir=sft_adapter' in src
