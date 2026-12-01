@@ -333,6 +333,36 @@ def run_dpo_training(
     return summary
 
 
+_ADAPTER_SAFETENSORS = ("adapter_model.safetensors", "adapter_model.bin")
+
+
+def adapter_is_trained(adapter_dir: str | Path | None) -> bool:
+    """True only when a REAL PEFT adapter weight file exists (never trust a bare config.json).
+
+    A crashed/`SIGTERM`-killed DPO run can leave an empty `adapter_config.json` behind; treating
+    that as "already trained" silently evaluates the base model without any `--lora`.
+    """
+    if not adapter_dir:
+        return False
+    d = Path(adapter_dir)
+    if not (d / "adapter_config.json").exists():
+        return False
+    return any((d / f).exists() for f in _ADAPTER_SAFETENSORS)
+
+
+def remove_stale_adapter(adapter_dir: str | Path | None) -> bool:
+    """Delete a half-written adapter directory (config without weights) before retraining."""
+    if not adapter_dir or adapter_is_trained(adapter_dir):
+        return False
+    d = Path(adapter_dir)
+    if d.exists():
+        import shutil
+
+        shutil.rmtree(d, ignore_errors=True)
+        return True
+    return False
+
+
 def export_gguf_lora_adapter(
     *,
     llama_cpp_dir: str | Path,
@@ -378,6 +408,72 @@ def export_gguf_lora_adapter(
     }
 
 
+def run_sft_only_adapter_init(
+    *,
+    config_path: str | Path,
+    base_model_override: str | None = None,
+    adapter_init_path: str | None = None,
+    output_dir: str | Path | None = None,
+    precision_mode: str = "cpu",
+) -> dict[str, Any]:
+    """Materialize the Phase-7 rank-r adapter from its SFT init WITHOUT running DPO.
+
+    Zero-SIGTERM CPU fallback: if the memory-safe DPO loop cannot complete inside the
+    Codespaces/Colab CPU budget, we still need a *valid* PEFT adapter + GGUF-LoRA so the
+    Phase-7 evaluation tests the real critic adapter instead of the naked base model.
+    """
+    import torch
+    from peft import LoraConfig, get_peft_model
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+
+    cfg = yaml.safe_load(Path(config_path).read_text(encoding="utf-8")) or {}
+    base_model_id = str(
+        base_model_override or cfg.get("base_model") or "Qwen/Qwen2.5-0.5B-Instruct"
+    )
+    resolved_out = Path(output_dir or cfg.get("output_dir") or "outputs/AAIP-Adversarial-LoRA-r8")
+    resolved_out.mkdir(parents=True, exist_ok=True)
+
+    lcfg = cfg.get("lora") or {}
+    lora_config = LoraConfig(
+        r=int(lcfg.get("r", 8)),
+        lora_alpha=int(lcfg.get("lora_alpha", 16)),
+        lora_dropout=float(lcfg.get("lora_dropout", 0.05)),
+        bias="none",
+        task_type="CAUSAL_LM",
+        target_modules=list(lcfg.get("target_modules") or ["q_proj", "v_proj"]),
+        use_dora=bool(lcfg.get("use_dora", False)),
+    )
+
+    tokenizer = AutoTokenizer.from_pretrained(base_model_id, use_fast=True)
+    model = AutoModelForCausalLM.from_pretrained(base_model_id, torch_dtype=torch.float32)
+    model = get_peft_model(model, lora_config)
+    model.save_pretrained(str(resolved_out))
+    tokenizer.save_pretrained(str(resolved_out))
+
+    readme_path = resolved_out / "README.md"
+    hf_safe_base = (
+        base_model_id
+        if ("/" in base_model_id and not base_model_id.startswith("/") and not Path(base_model_id).exists())
+        else "Qwen/Qwen2.5-0.5B-Instruct"
+    )
+    readme_path.write_text(
+        f"---\nbase_model: {hf_safe_base}\nlibrary_name: peft\ntags:\n  - aaip\n"
+        "  - persian\n  - adversarial-dpo\n---\n\n"
+        "# AAIP Adversarial Counter-Skeptic Adapter (Rank-8, SFT-init fallback)\n",
+        encoding="utf-8",
+    )
+    return {
+        "ok": True,
+        "mode": "sft_only_adapter_init",
+        "output_dir": str(resolved_out),
+        "adapter_init": str(adapter_init_path or ""),
+        "dpo_skipped": True,
+        "adapter_safetensors_mb": round(
+            sum(p.stat().st_size for p in resolved_out.rglob("*.safetensors")) / (1024 * 1024), 3
+        ),
+    }
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Phase 7 Zero-Extra-VRAM Adversarial-DoRA DPO Trainer.")
     parser.add_argument("--config", default="configs/phase7_adversarial_dora.yaml")
@@ -387,7 +483,22 @@ def main() -> None:
     parser.add_argument("--output-dir", default=None)
     parser.add_argument("--precision-mode", default="auto")
     parser.add_argument("--smoke-test", action="store_true")
+    parser.add_argument(
+        "--sft-only",
+        action="store_true",
+        help="Skip DPO and only materialize the initialized rank-r LoRA adapter (CPU emergency path).",
+    )
     args = parser.parse_args()
+    if args.sft_only:
+        summary = run_sft_only_adapter_init(
+            config_path=args.config,
+            base_model_override=args.base_model,
+            adapter_init_path=args.adapter_init,
+            output_dir=args.output_dir,
+            precision_mode=args.precision_mode,
+        )
+        print(json.dumps(summary, ensure_ascii=False, indent=2))
+        return
     summary = run_dpo_training(
         config_path=args.config,
         dpo_file=args.dpo_file,

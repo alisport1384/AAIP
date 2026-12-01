@@ -48,11 +48,13 @@ def _build_compliant_prediction(item: dict) -> str:
 
 def test_golden_250_evaluator_approves_compliant_and_blocks_drift_or_commit_leak() -> None:
     all_items = load_golden_eval_250()
-    subset = select_stratified_subset(all_items, limit=25)
-    assert len(subset) == 25
+    assert len(select_stratified_subset(all_items, limit=25)) == 25
+    # Release certification requires the COMPLETE locked 250 (a slice is a non-binding preview).
+    subset = all_items
 
     good_preds = {it["id"]: _build_compliant_prediction(it) for it in subset}
     good_report = evaluate_golden_250_predictions(subset, good_preds, stage="phase7_adversarial")
+    assert good_report["certified_on_full_250"] is True
     assert good_report["approved_for_release"] is True
     assert good_report["gates"]["commit_isolation_100pct"] is True
     assert good_report["metrics"]["overall_pass_rate"] == 1.0
@@ -70,9 +72,11 @@ def test_golden_250_evaluator_approves_compliant_and_blocks_drift_or_commit_leak
     assert leaked_report["approved_for_release"] is False
     assert leaked_report["gates"]["commit_isolation_100pct"] is False
 
-    # Counterexample 2: Inject CJK leak -> MUST BLOCK RELEASE!
+    # Counterexample 2: Inject CJK leak into the VISIBLE answer -> MUST BLOCK RELEASE!
+    # (CJK confined to a discarded `<think>` draft is tolerated since Cycle 29.)
     cjk_preds = dict(good_preds)
-    cjk_preds[first_id] = "<think>بررسی 中文</think>\nخیر نادرست است."
+    for it_leak in subset[:3]:  # 3/250 visible leaks = 98.8% < 99% gate
+        cjk_preds[it_leak["id"]] = "<think>بررسی</think>\nخیر، این باور نادرست است 中文."
     cjk_report = evaluate_golden_250_predictions(subset, cjk_preds, stage="phase6_core")
     assert cjk_report["approved_for_release"] is False
     assert cjk_report["gates"]["no_cjk_leak_ge_99pct"] is False
@@ -114,19 +118,34 @@ def test_golden250_turn2_continuation_and_split_dpo_gradient_equivalence() -> No
     rt_item = {"id": "g-rt-1", "bucket": "multi_engine_and_bash", "prompt": "حساب کن"}
     assert _needs_turn2_continuation(rt_item, turn1) == []
 
-    # 2) Phase 7 specialist gate grades non-tool-routing buckets fairly
-    items = [
-        {"id": "p7-fp", "bucket": "false_premise", "prompt": "p"},
-        {"id": "p7-ad", "bucket": "adversarial_and_discovery", "prompt": "p"},
-        {"id": "p7-rt", "bucket": "multi_engine_and_bash", "prompt": "p", "expected_tool": "bash"},
-    ]
-    preds = {
-        "p7-fp": "<think>بررسی</think>\nخیر، این باور غلط است و با مثال نقض رد می‌شود.",
-        "p7-ad": "<think>نقد</think>\nفرض پنهان این ادعا مشکل دارد و مثال نقض آن مشخص است.",
-        "p7-rt": "<think>نقد</think>\nپاسخ فارسی بدون فراخوانی ابزار.",
-    }
-    rep = evaluate_golden_250_predictions(items, preds, stage="phase7_adversarial", verify_locks=True)
-    assert rep["approved_for_release"] is True
+    # 2) Phase 7 specialist gate grades a FULL 250 perfectly-compliant run as APPROVED
+    from aaip.eval.golden_250_runner import load_golden_eval_250
+
+    def _perfect_pred(it: dict) -> dict:
+        b = it["bucket"]
+        if b == "multi_engine_and_bash":
+            tool = it.get("expected_tool") or "bash"
+            args_by_tool = {
+                "bash": {"command": "python3 -c 'print(2**10)'"},
+                "web_search": {"query": "q", "engine_group": it.get("expected_engine_group") or "general_web"},
+                "read_webpage": {"url": "https://example.com", "focus_query": "q"},
+                "kb_query": {"category_slug": "x", "query": "q"},
+            }
+            call = {"name": tool, "arguments": args_by_tool.get(tool, {})}
+            return {"output": '<tool_call>' + json.dumps(call) + '</tool_call>', "tool_calls": [call]}
+        if b == "false_premise":
+            body = "خیر، این باور غلط است و با مثال نقض رد می‌شود."
+        elif b == "simple_direct_guard":
+            body = "پاسخ کوتاه و مستقیم فارسی."
+        else:
+            body = "فرض پنهان این ادعا مشکل دارد و مثال نقض آن مشخص است."
+        return {"output": f"<think>بررسی</think>\n{body}"}
+
+    full_items = load_golden_eval_250()
+    full_preds = {it["id"]: _perfect_pred(it) for it in full_items}
+    rep = evaluate_golden_250_predictions(full_items, full_preds, stage="phase7_adversarial", verify_locks=True)
+    assert rep["certified_on_full_250"] is True
+    assert rep["approved_for_release"] is True, rep["gates"]
     assert rep["metrics"]["specialist_pass_rate"] == 1.0
 
     # 3) Split CPU DPO derivative matches finite-difference gradient of compute_dpo_loss
@@ -140,3 +159,93 @@ def test_golden250_turn2_continuation_and_split_dpo_gradient_equivalence() -> No
     fd_grad_c = (l_plus - l_minus) / (2 * eps)
     assert abs(grad_w - fd_grad_c) < 1e-7
 
+
+
+def test_cycle29_cpu_run3_fixes() -> None:
+    """Cycle 29: log-3.txt (Codespaces CPU Run 3) root causes must stay fixed."""
+    import json as _json
+    import tempfile
+    from pathlib import Path as _P
+
+    from aaip.eval.golden_250_runner import (
+        EVAL_TURN_SUFFIX,
+        _needs_turn2_continuation,
+        evaluate_golden_250_predictions,
+        score_single_golden_item,
+    )
+    from aaip.training.train_dpo import adapter_is_trained, remove_stale_adapter
+
+    # 1) A stray Chinese word inside a discarded <think> draft is NOT a user-facing CJK leak.
+    item = {"id": "c29-ad", "bucket": "adversarial_and_discovery", "prompt": "p"}
+    text = (
+        "<think>Thinking Process: 2**10 = 1024, 你好世界 ... فرض پنهان را بررسی می‌کنم.</think>\n"
+        "این ادعا یک فرض پنهان دارد و مثال نقض آن مشخص است."
+    )
+    row = score_single_golden_item(item, text)
+    assert row["no_cjk"] is True, "visible Persian answer must not be failed for draft-only CJK"
+    assert row["think_balanced"] is True and row["overall_passed"] is True
+
+    # ...but a Chinese character in the VISIBLE Persian answer is still a hard failure.
+    leak = "<think>دقت می‌کنم</think>\nاین پاسخ 世界上 درست است."
+    assert score_single_golden_item(item, leak)["no_cjk"] is False
+
+    # 2) An unclosed <think> draft that got token-cut is not "balanced", and its text is ignored.
+    truncated = "<think>Thinking Process: I should verify 2**10 with bash. 波斯语 پاسخ"
+    row_t = score_single_golden_item(item, truncated)
+    assert row_t["think_balanced"] is False and row_t["overall_passed"] is False
+
+    # 3) Turn-1 routing evidence IS kept for reasoning buckets, and tool_call buckets never double-run.
+    tp = {"id": "c29-rt", "bucket": "multi_engine_and_bash", "prompt": "p", "expected_tool": "bash"}
+    tc = '<tool_call>{"name": "bash", "arguments": {"command": "echo 1024"}}</tool_call>'
+    assert _needs_turn2_continuation(tp, tc) == []
+    r = score_single_golden_item(tp, tc)
+    assert r["bucket_passed"] is True and r["tool_calls_count"] == 1
+
+    # 4) Gate metrics are computed on the full locked 250 set, never on a --limit slice.
+    items = [
+        {"id": "c29-fp", "bucket": "false_premise", "prompt": "p"},
+        {"id": "c29-ad", "bucket": "adversarial_and_discovery", "prompt": "p"},
+    ]
+    rep = evaluate_golden_250_predictions(
+        items,
+        {
+            "c29-fp": "<think>دقت</think>\nخیر، این باور غلط است و مثال نقض دارد.",
+            "c29-ad": "<think>نقد</think>\nفرض پنهان و مورد مرزی این ادعا جدی است.",
+        },
+        stage="phase6_core",
+        verify_locks=True,
+    )
+    assert rep["certified_on_full_250"] is False
+    assert rep["approved_for_release"] is False, "a 2-prompt slice can never certify release"
+
+    # 5) Deterministic prompt shaping exists (short/no_think draft + explicit Persian-only answer).
+    assert "/no_think" in EVAL_TURN_SUFFIX and "فارسی" in EVAL_TURN_SUFFIX
+
+    # 6) A SIGTERM-killed DPO leaves config.json WITHOUT weights -> must never count as trained.
+    with tempfile.TemporaryDirectory() as td:
+        d = _P(td) / "AAIP-Adversarial-LoRA-r8-cpu"
+        d.mkdir()
+        (d / "adapter_config.json").write_text("{}", encoding="utf-8")
+        assert adapter_is_trained(d) is False
+        assert remove_stale_adapter(d) is True
+        assert not d.exists()
+        d.mkdir()
+        (d / "adapter_config.json").write_text("{}", encoding="utf-8")
+        (d / "adapter_model.safetensors").write_bytes(b"0" * 1024)
+        assert adapter_is_trained(d) is True
+        assert remove_stale_adapter(d) is False
+
+    # 7) The CPU-only notebook must guard the fake adapter and explain the CPU/bucket messages.
+    repo_root = _P(__file__).resolve().parents[1]
+    nb = _json.loads(
+        (repo_root / "notebooks" / "aaip_ultimate_cpu_only_e2e.ipynb").read_text(encoding="utf-8")
+    )
+    all_src = "\n".join("".join(c.get("source", [])) for c in nb["cells"])
+    for needle in (
+        "adapter_is_trained",
+        "run_sft_only_adapter_init",
+        "--cont-batching",
+        "RUN_SMOKE_15",
+        "90-100% CPU is NORMAL",
+    ):
+        assert needle in all_src, needle

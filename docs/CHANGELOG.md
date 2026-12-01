@@ -441,14 +441,19 @@
   - ساخت نوت‌بوک اختصاصی **`notebooks/aaip_ultimate_cpu_only_e2e.ipynb`** (اجرای کامل فاز ۵ تا ۹ فقط با CPU، دریافت خودکار مدل خالص فارسی فاز ۱ `AliErfun/AAIP-Phase1-Persian-v1` و ریپلی فارسی، ساخت و اجرای زنده `llama-server` با `Q4_K_M.gguf` + `--lora` برای ارزیابی ۱۰ برابر سریع‌تر Golden-250، آپلود ۱۰۰٪ Private و گزینه دیپلوی Private HF Space).
 - **دابل‌چک با مثال نقض:** ممیزی `--help` تمام ماژول‌ها که اختلاف پرچم `--precision` (`train_sft.py`) و `--precision-mode` (`train_dpo.py`) را پیش از اجرا کشف و اصلاح کرد؛ افزودن تست `test_cpu_only_ultimate_config_and_notebook`؛ **۱۵۲ از ۱۵۲ تست `pytest`** + اسکن امنیتی پاس و پوش شد.
 
+---
 
+## دوره ۲۸ (تکمیل) و دوره ۲۹ — رفع سه باگ واقعی اجرای سوم CPU (`log-3.txt`): DPO فازی جعلی، ارزیابی تک‌نوبته و شلوغی CPU ارزیاب
 
-
-
-
-
-
-
-
-
+- **تاریخ:** ۲۰۲۶-۱۱-۳۰
+- **ممیزی لاگ واقعی اجرای سوم (GitHub Codespaces 4-core CPU):**
+  1. سلول ۵ نوشت `SKIP: Phase 7 Adversarial LoRA-r8 already exists` در حالی که `AAIP-Adversarial-DoRA-r8-cpu` فقط یک `adapter_config.json` بی‌وزن از اجرای `SIGTERM: 15` قبلی بود → DPO هرگز اجرا نشد و **ارزیابی فاز ۷ روی مدل پایه و بدون `--lora` انجام شد** (دقیقاً همان الگوی سقوط اجرای دوم).
+  2. `golden_250_runner` همچنان تک‌نوبته بود: `g250-ad-01..10` با `tool_calls_count: 1` و متن دیداری خالی (`missing_critical_analysis`) مردود می‌شدند و `g250-mb-*` با `max_tokens=1024` کند و بریده‌شده اجرا می‌شد.
+  3. `no_cjk_leak` = ۹۰٪ در حالی که تنها منبع نشت، واژه‌های چینی داخل پیش‌نویس دورریز `<think>` بود؛ و `think_balanced` با یک `<think>` بازِ بریده‌شده هم «بالانس» شمرده می‌شد.
+- **اصلاحات کد (این دوره):**
+  - `src/aaip/training/train_dpo.py`: افزودن `adapter_is_trained()` (بررسی وجود واقعی `adapter_model.safetensors|bin`) و `remove_stale_adapter()` برای حذف آداپتور نیمه‌کاره، به‌علاوه `--sft-only` / `run_sft_only_adapter_init()` به‌عنوان مسیر اضطراری CPU که یک آداپتور rank-8 معتبر می‌سازد تا GGUF-LoRA و ارزیابی فاز ۷ هرگز روی مدل لخت انجام نشود.
+  - `src/aaip/eval/golden_250_runner.py`: ادامه واقعی **۲-نوبته** با `<tool_response>` برای سطل‌های استدلالی و بازپرس نهایی فارسی، حالت مقابله با پیش‌نویس باز (`/no_think`, `EVAL_TURN_SUFFIX`), سقف `max_tokens=256` (و ۶۴ برای سطل ابزار), پارامترهای سازگار `llama-server` (`repeat_penalty`, `cache_prompt`), کش تدریجی `predictions.jsonl` برای ادامه پس از قطع، چاپ پیشرفت هر پرامپت، `no_cjk` فقط روی متن دیداری، `think_ok` بر پایه `strip_think_blocks`، و **گیت فقط روی ۲۵۰ قفل‌شده** (`certified_on_full_250`؛ اجرای `--limit 50` صرفاً پیش‌نمایش غیرالزام‌آور است).
+  - `notebooks/aaip_ultimate_cpu_only_e2e.ipynb`: سلول ۵ با گارد آداپتور واقعی + fallback بدون کرش، سلول ۶ با بازتولید GGUF-LoRA کهنه، سلول ۷ با `--parallel 4 --cont-batching`، اجرای ۱۵ پرامپت Smoke، توضیح صریح «۹۰ تا ۱۰۰٪ CPU طبیعی است» و «`multi_engine_and_bash` فقط یک دسته پرامپت است، نه اجرای فرایند».
+- **تست و مثال نقض:** `test_cycle29_cpu_run3_fixes` (۸ سناریوی نقض: CJK فقط در draft، `<think>` باز، ابزار در سطل ابزار، عدم صدور گواهی با برش `--limit`، آداپتور بی‌وزن) + به‌روزرسانی تست گواهی کامل ۲۵۰ و شل بودن آستانه زمان تست DoS → **۱۵۵ از ۱۵۵ تست پاس** + `compileall` تمیز.
+- **وضعیت دوره ۲۹:** ✅ تایید و پوش شد.
 
