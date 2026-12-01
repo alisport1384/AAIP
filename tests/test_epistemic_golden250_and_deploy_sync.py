@@ -541,3 +541,42 @@ def test_cycle35_terminal_pipeline_script_is_complete_and_stale_proof() -> None:
         assert needle in src, needle
     # A delta-B=0 adapter must never be the GGUF-LoRA source.
     assert 'adapter_dir=sft_adapter' in src
+
+
+def test_cycle36_one_click_automation() -> None:
+    """Cycle 36: the user should not have to type a sequence of commands.
+
+    Two zero-effort entry points must exist and stay consistent:
+      * `.github/workflows/aaip_cpu_retrain.yml` — a Run-workflow button (public repo = free,
+        unmetered standard runners).
+      * `scripts/aaip_auto_run.py` — one command, reads env knobs instead of arguments.
+    """
+    import subprocess
+    import sys
+
+    repo_root = Path(__file__).resolve().parents[1]
+    wf = repo_root / ".github" / "workflows" / "aaip_cpu_retrain.yml"
+    auto = repo_root / "scripts" / "aaip_auto_run.py"
+    assert wf.exists() and auto.exists()
+
+    text = wf.read_text(encoding="utf-8")
+    for needle in ("workflow_dispatch", "runs-on: ubuntu-latest", "scripts/aaip_cpu_full_pipeline.py",
+                   "--stage phase7", "upload-artifact", "secrets.HF_TOKEN"):
+        assert needle in text, needle
+
+    src = auto.read_text(encoding="utf-8")
+    for needle in ("AAIP_EVAL_LIMIT", "AAIP_SKIP_PHASE7", "aaip_cpu_full_pipeline.py", "SUMMARY"):
+        assert needle in src, needle
+
+    # Running it with nothing to do must not explode: exercise the pure-Python helpers.
+    sys.path.insert(0, str(repo_root / "scripts"))
+    import aaip_auto_run as ar
+
+    assert ar.AUTO_TAG.startswith("20")
+    assert callable(ar.run) and callable(ar.step_pull)
+
+    help_out = subprocess.run(
+        [sys.executable, str(repo_root / "scripts" / "aaip_cpu_full_pipeline.py"), "--help"],
+        capture_output=True, text=True, env={"PATH": "/usr/local/bin:/usr/bin:/bin"},
+    )
+    assert help_out.returncode == 0

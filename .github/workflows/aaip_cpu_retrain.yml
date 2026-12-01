@@ -1,0 +1,137 @@
+name: AAIP CPU Retrain (one click)
+
+# One-click CPU retrain + evaluation. No notebook, no local commands.
+# Go to the Actions tab -> "AAIP CPU Retrain (one click)" -> Run workflow -> press the green button.
+on:
+  workflow_dispatch:
+    inputs:
+      eval_limit:
+        description: "Golden-250 prompt count for the release gate (50 = quick, 250 = full certification)"
+        required: false
+        default: "50"
+      skip_phase7:
+        description: "Skip Phase 7 (SFT + DPO + GGUF-LoRA)"
+        type: boolean
+        required: false
+        default: false
+      force_retrain:
+        description: "Retrain Phase 6 even if the retrain stamp already exists"
+        type: boolean
+        required: false
+        default: false
+
+jobs:
+  retrain:
+    # GitHub-hosted standard runners are FREE and unmetered for PUBLIC repositories.
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies (CPU torch)
+        run: |
+          python -m pip install --upgrade pip
+          pip install --index-url https://download.pytorch.org/whl/cpu torch
+          pip install transformers datasets accelerate peft sentencepiece protobuf pyyaml
+          pip install huggingface_hub gguf numpy
+
+      - name: Show CPU budget
+        run: |
+          nproc
+          free -h
+          python -c "import torch; print('torch', torch.__version__, 'threads', torch.get_num_threads())"
+
+      - name: Build Phase 1 base + replay cache (private HF -> runner)
+        if: ${{ env.HF_TOKEN != '' }}
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          from huggingface_hub import snapshot_download
+          work = Path("outputs/AAIP_Epistemic_CPU_v2")
+          (work / "phase1_replay_hf").mkdir(parents=True, exist_ok=True)
+          base = snapshot_download("AliErfun/AAIP-Phase1-Persian-v1", token=os.environ["HF_TOKEN"])
+          print("phase1 base:", base)
+          (work / "phase1_base_path.txt").write_text(base, encoding="utf-8")
+          try:
+              from huggingface_hub import hf_hub_download
+              p = hf_hub_download("AliErfun/aaip", "phase1_replay/train.jsonl",
+                                  repo_type="dataset", token=os.environ["HF_TOKEN"])
+              (work / "phase1_replay_hf" / "train.jsonl").write_bytes(Path(p).read_bytes())
+              print("replay rows:", sum(1 for _ in open(p, encoding="utf-8")))
+          except Exception as exc:
+              print("no private replay available, continuing:", repr(exc))
+          PY
+
+      - name: Link Phase 1 base into the work root
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          import shutil
+          work = Path("outputs/AAIP_Epistemic_CPU_v2")
+          work.mkdir(parents=True, exist_ok=True)
+          src = work / "phase1_base_path.txt"
+          if src.exists():
+              target = Path(src.read_text(encoding="utf-8").strip())
+              dest = work / "phase1_persian_base_hf"
+              if dest.exists():
+                  shutil.rmtree(dest)
+              shutil.copytree(target, dest)
+              print("linked phase1 base ->", dest)
+          else:
+              print("no private Phase-1 base; pipeline will fall back to Qwen2.5-0.5B-Instruct")
+          PY
+
+      - name: Build dataset + retrain Phase 6 + GGUF + Phase 7
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          OMP_NUM_THREADS: "4"
+          MKL_NUM_THREADS: "4"
+        run: |
+          python scripts/aaip_cpu_full_pipeline.py --stage data
+          python scripts/aaip_cpu_full_pipeline.py --stage train ${{ inputs.force_retrain && '--force-retrain' || '' }}
+          python scripts/aaip_cpu_full_pipeline.py --stage gguf
+          if [ "${{ inputs.skip_phase7 }}" != "true" ]; then
+            python scripts/aaip_cpu_full_pipeline.py --stage phase7
+          fi
+
+      - name: Golden-250 release gate (real llama-server)
+        env:
+          OMP_NUM_THREADS: "4"
+        run: |
+          python scripts/aaip_cpu_full_pipeline.py --stage eval --limit "${{ inputs.eval_limit }}"
+          if [ "${{ inputs.skip_phase7 }}" != "true" ]; then
+            python scripts/aaip_cpu_full_pipeline.py --stage eval --limit "${{ inputs.eval_limit }}" \
+              --eval-stage phase7_adversarial --lora
+          fi
+
+      - name: Upload private HF artifacts (optional)
+        if: ${{ env.HF_TOKEN != '' }}
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: python scripts/aaip_cpu_full_pipeline.py --stage upload
+
+      - name: Publish reports and models as downloadable artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aaip-cpu-artifacts
+          path: |
+            outputs/AAIP_Epistemic_CPU_v2/eval_*
+            outputs/AAIP_Epistemic_CPU_v2/gguf_32bit_ready_cpu/*.gguf
+            outputs/AAIP_Epistemic_CPU_v2/phase6_core_cpu_lora/adapter_final
+            outputs/AAIP_Epistemic_CPU_v2/phase7_adversarial_cpu_sft/adapter_final
+            outputs/AAIP_Epistemic_CPU_v2/.retrain_*.json
+          retention-days: 14
+          if-no-files-found: warn
