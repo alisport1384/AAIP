@@ -29,7 +29,7 @@ model:
 lora:
   r: 8
   lora_alpha: 16
-  lora_dropout: 0.05
+  lora_dropout: 0.1
   bias: none
   task_type: CAUSAL_LM
   use_dora: false
@@ -52,9 +52,12 @@ training:
   gradient_accumulation_steps: 4
   eval_accumulation_steps: 1
   group_by_length: true
-  learning_rate: 2.5e-4
+  # Run #10 measured degenerate long generations ("... با bash قرارداد می‌دهم" repeating) with
+  # 2.5e-4 over 531 rows / 478k tokens. A 0.5B model on a format-heavy curriculum needs a
+  # gentler adapter: 1.2e-4 + dropout 0.1 + 3% warmup keeps the base routing prior alive.
+  learning_rate: 1.2e-4
   weight_decay: 0.01
-  warmup_ratio: 0.08
+  warmup_ratio: 0.03
   lr_scheduler_type: cosine
   max_grad_norm: 1.0
   gradient_checkpointing: false

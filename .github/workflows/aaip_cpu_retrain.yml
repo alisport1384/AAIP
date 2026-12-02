@@ -62,6 +62,17 @@ jobs:
                       httpx pydantic sympy beautifulsoup4 lxml
           python -c "import torch, transformers, peft, httpx, sympy; print('deps ok', torch.__version__, transformers.__version__, peft.__version__)"
 
+      - name: Harness self-check (replay a recorded run, no server needed)
+        env:
+          PYTHONPATH: src
+        run: |
+          set -euo pipefail
+          # Cycle 48: the routing scorer must reproduce a KNOWN recorded result. Run #10 was
+          # green on infrastructure and wrong on scoring; this catches that class in ~2s.
+          python -m aaip.eval.golden_250_runner \
+            --replay-fixture eval/fixtures/base_control_routing_run10.json \
+            --buckets multi_engine_and_bash --limit 10 --output-dir /tmp/harness_replay
+
       - name: Show runner budget
         run: |
           nproc

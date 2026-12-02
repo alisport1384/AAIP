@@ -1403,10 +1403,13 @@ def build_synthetic_tool_routing_rows(*, copies_per_item: int = 4) -> list[dict[
                     {"role": "user", "content": user_text},
                     {
                         "role": "assistant",
-                        "content": (
-                            f"<tool_call>\n{call}\n</tool_call>\n"
-                            f"<think>نتیجه ابزار را پس از دریافت <tool_response> در پاسخ نهایی به کار می‌برم.</think>"
-                        ),
+                        # Cycle 48: the assistant turn ENDS on the call. Run #10 measured the
+                        # model drifting into an endless "<think>... با bash قرارداد می‌دهم"
+                        # loop, emitting no call at all, because every synthetic target also
+                        # taught "call, then keep talking in a <think> block". A tool turn that
+                        # stops at `</tool_call>` is both what the stock base model does and what
+                        # the evaluator expects from Turn 1.
+                        "content": f"<tool_call>\n{call}\n</tool_call>",
                     },
                 ],
             }

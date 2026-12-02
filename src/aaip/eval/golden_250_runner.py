@@ -845,7 +845,20 @@ def _generate_via_openai_endpoint(
         visible1 = _strip_think_and_tools(out1)
         open_think = out1.count("<think>") > out1.count("</think>")
 
-        if t1_calls or (bucket != "multi_engine_and_bash" and open_think):
+        # Cycle 48: when llama-server reports finish_reason="tool_calls" the assistant turn is
+        # COMPLETE on the call. Forcing a second turn there produced the empty/garbled "final
+        # answer" that made g250-mb-01 fail in run #10 even though a valid call was emitted.
+        turn1_complete = str(msg1.get("_finish_reason") or "") in ("tool_calls", "function_call")
+        if t1_calls and turn1_complete:
+            finish_reason = msg1.get("_finish_reason")
+            preds[it["id"]] = {
+                "output": out1,
+                "turn1_output": out1,
+                "tool_calls": t1_calls,
+                "finish_reason": msg1.get("_finish_reason"),
+                "completion_tokens": msg1.get("_completion_tokens"),
+            }
+        elif t1_calls or (bucket != "multi_engine_and_bash" and open_think):
             # Turn 2 is a legitimate *continuation* of the model's own turn: either the real
             # offline tool execution, or a pure "close the draft" token. We deliberately do NOT
             # inject instructions ("خیر بگو", "پاسخ نهایی بنویس", "از ابزار استفاده کن") because
@@ -863,12 +876,13 @@ def _generate_via_openai_endpoint(
                 ]
             )
             out2 = msg2.get("content") or ""
+            finish_reason = msg2.get("_finish_reason")
             preds[it["id"]] = {
                 "output": out2,
                 "turn1_output": out1,
                 "tool_calls": t1_calls or None,
-                "finish_reason": msg1.get("_finish_reason"),
-                "completion_tokens": msg1.get("_completion_tokens"),
+                "finish_reason": finish_reason,
+                "completion_tokens": msg2.get("_completion_tokens"),
             }
         else:
             preds[it["id"]] = {
@@ -909,6 +923,15 @@ def main() -> None:
     parser.add_argument("--llm-base-url", default=None, help="Optional OpenAI/llama-server/vLLM base URL")
     parser.add_argument("--model-name", default="aaip-epistemic-core")
     parser.add_argument("--predictions-jsonl", default=None, help="Offline JSONL with {id, output}")
+    parser.add_argument(
+        "--replay-fixture",
+        default=None,
+        help=(
+            "Score a RECORDED run (turn-1 finish_reason + native tool_calls + raw text) instead of "
+            "calling a server. Makes the routing path testable offline in <1s, so harness "
+            "regressions cannot hide behind an hour-long CPU run."
+        ),
+    )
     parser.add_argument("--limit", type=int, default=None, help="Optional stratified cap (e.g. 50 for fast T4 check)")
     parser.add_argument("--output-dir", default="outputs/golden_250_eval")
     parser.add_argument("--fail-on-block", action="store_true")
@@ -948,7 +971,23 @@ def main() -> None:
     )
 
     preds: dict[str, Any] = {}
-    if args.predictions_jsonl:
+    if args.replay_fixture:
+        recorded = json.loads(Path(args.replay_fixture).read_text(encoding="utf-8"))
+        natives = {
+            str(r["id"]): _normalize_native_tool_calls(r.get("native_tool_calls")) for r in recorded
+        }
+        for r in recorded:
+            calls = natives.get(str(r["id"])) or _extract_tool_calls(r.get("turn1_output") or "")
+            finish = r.get("turn1_finish_reason")
+            complete = str(finish or "") in ("tool_calls", "function_call")
+            preds[str(r["id"])] = {
+                # exactly the branch logic used against a live server
+                "output": (r.get("turn1_output") or "") if complete else (r.get("turn1_output") or ""),
+                "turn1_output": r.get("turn1_output") or "",
+                "tool_calls": calls or None,
+                "finish_reason": finish,
+            }
+    elif args.predictions_jsonl:
         for ln in Path(args.predictions_jsonl).read_text(encoding="utf-8").splitlines():
             if ln.strip():
                 row = json.loads(ln)

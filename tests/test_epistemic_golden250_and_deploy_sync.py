@@ -790,8 +790,11 @@ def test_cycle44_synthetic_routing_rows_teach_the_contract_format_only():
         # Cycle 46: the call must be the FIRST thing the assistant emits. The real base model
         # calls a tool immediately, and every "think first, then call" fine-tune lost the call.
         assert text.lstrip().startswith("<tool_call>"), "synthetic row must open with the call"
-        assert text.count("<think>") == text.count("</think>") <= 1
-        assert text.split("</tool_call>")[1].strip().startswith("<think>")
+        # Cycle 48: and the turn must END on the call. Run #10 appended a trailing <think> to
+        # every demo, and the 149-row model then drifted into an endless
+        # "<think>... با bash قرارداد می‌دهم" loop and emitted no call at all (0 extra calls).
+        assert text.strip().endswith("</tool_call>"), "synthetic row must end on the call"
+        assert text.count("<think>") == text.count("</think>") == 0
         call = _json.loads(text.split("<tool_call>")[1].split("</tool_call>")[0].strip())
         ok, err, _ = validate_tool_call_arguments(call["name"], call["arguments"], allow_commit=False)
         assert ok, err
@@ -868,3 +871,37 @@ def test_cycle45_lora_gguf_preflight_catches_what_llama_cpp_rejects(tmp_path):
 
     ok, detail = mod._validate_lora_gguf_sync(tmp_path / "missing.gguf")
     assert not ok
+
+
+def test_cycle48_routing_harness_scores_a_finished_tool_call_without_a_second_turn():
+    """Run #10 artifact: 7/10 control items emitted a call with finish_reason="tool_calls".
+
+    The old harness always forced a Turn-2 continuation, which replaced the completed turn with
+    an empty/garbled "final answer" and failed g250-mb-01 in scoring. The fixture is the real
+    recorded control run, so this test is a faithful replay, not a mock.
+    """
+    import json
+    import os
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    env = {**os.environ, "PYTHONPATH": f"src{os.pathsep}{os.environ.get('PYTHONPATH', '')}"}
+    fixture = Path("eval/fixtures/base_control_routing_run10.json")
+    out = Path("/tmp/aaip_cycle48_replay")
+    subprocess.run(
+        [
+            sys.executable, "-m", "aaip.eval.golden_250_runner",
+            "--replay-fixture", str(fixture),
+            "--buckets", "multi_engine_and_bash",
+            "--output-dir", str(out), "--limit", "10",
+        ],
+        check=True,
+        capture_output=True,
+        env=env,
+    )
+    report = json.loads((out / "golden_250_report.json").read_text(encoding="utf-8"))
+    recorded = json.loads(fixture.read_text(encoding="utf-8"))
+    expected = sum(1 for r in recorded if r["expect_call"])
+    scored = round(report["metrics"]["tool_routing_rate"] * report["metrics"]["total_evaluated"])
+    assert scored == expected, f"harness scored {scored} calls, the model actually emitted {expected}"

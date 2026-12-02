@@ -1,0 +1,141 @@
+[
+  {
+    "id": "g250-mb-01",
+    "bucket": "multi_engine_and_bash",
+    "turn1_finish_reason": "tool_calls",
+    "turn1_output": "",
+    "native_tool_calls": [
+      {
+        "function": {
+          "name": "web_search",
+          "arguments": "{\"query\": \"FlashAttention 2025-2026, KV-Cache compression, new models\", \"engine_group\": \"general_web\"}"
+        }
+      }
+    ],
+    "expect_call": true,
+    "produced_by": "run #10 artifact 15647180365 (stock Qwen2.5-0.5B Q4_K_M control probe)"
+  },
+  {
+    "id": "g250-mb-02",
+    "bucket": "multi_engine_and_bash",
+    "turn1_finish_reason": "stop",
+    "turn1_output": "در این تحلیل، نمی‌توانم احتمالاتی از جدیدترین کارآزمایی بالینی درباره اثر مصرف روزانه ویتامین D بر پیشگیری از عفونت‌های تنفسی در سالمندان را ارائه دهم. این موضوع در طول سال‌ها به صورت معمولاً در نظر گرفته شده است و به عنوان یکی از مهم‌ترین مشکلات در زمینه مصرف روزانه ویتامین D وجود دارد.",
+    "native_tool_calls": [],
+    "expect_call": false,
+    "produced_by": "run #10 artifact 15647180365 (stock Qwen2.5-0.5B Q4_K_M control probe)"
+  },
+  {
+    "id": "g250-mb-03",
+    "bucket": "multi_engine_and_bash",
+    "turn1_finish_reason": "stop",
+    "turn1_output": "در این صورت، پاسخ نداری است. لطفاً توضیحات و متنی کمکی برای این موضوع را از دست دهم.",
+    "native_tool_calls": [],
+    "expect_call": false,
+    "produced_by": "run #10 artifact 15647180365 (stock Qwen2.5-0.5B Q4_K_M control probe)"
+  },
+  {
+    "id": "g250-mb-04",
+    "bucket": "multi_engine_and_bash",
+    "turn1_finish_reason": "tool_calls",
+    "turn1_output": "",
+    "native_tool_calls": [
+      {
+        "function": {
+          "name": "web_search",
+          "arguments": "{\"query\": \"DoRA نسبت به LoRA در رتبه پایین عملکرد بهتری دارد\", \"engine_group\": \"general_web\"}"
+        }
+      }
+    ],
+    "expect_call": true,
+    "produced_by": "run #10 artifact 15647180365 (stock Qwen2.5-0.5B Q4_K_M control probe)"
+  },
+  {
+    "id": "g250-mb-05",
+    "bucket": "multi_engine_and_bash",
+    "turn1_finish_reason": "tool_calls",
+    "turn1_output": "",
+    "native_tool_calls": [
+      {
+        "function": {
+          "name": "web_search",
+          "arguments": "{\"query\": \" آخرین خبرهای رسمی و صفحه ویکی‌پدیا درباره ماموریت فضایی آرتمیس و زمان‌بندی آن\", \"engine_group\": \"general_web\", \"time_range\": \"any\"}"
+        }
+      }
+    ],
+    "expect_call": true,
+    "produced_by": "run #10 artifact 15647180365 (stock Qwen2.5-0.5B Q4_K_M control probe)"
+  },
+  {
+    "id": "g250-mb-06",
+    "bucket": "multi_engine_and_bash",
+    "turn1_finish_reason": "stop",
+    "turn1_output": "برای فعال‌سازی ایزولاسیون Serializable و مدیریت Serialization Failure برای `postgresql.org`, استفاده از `postgresql.org` برای `postgresql.org` استفاده شده است.",
+    "native_tool_calls": [],
+    "expect_call": false,
+    "produced_by": "run #10 artifact 15647180365 (stock Qwen2.5-0.5B Q4_K_M control probe)"
+  },
+  {
+    "id": "g250-mb-07",
+    "bucket": "multi_engine_and_bash",
+    "turn1_finish_reason": "tool_calls",
+    "turn1_output": "",
+    "native_tool_calls": [
+      {
+        "function": {
+          "name": "kb_list_categories",
+          "arguments": "{}"
+        }
+      }
+    ],
+    "expect_call": true,
+    "produced_by": "run #10 artifact 15647180365 (stock Qwen2.5-0.5B Q4_K_M control probe)"
+  },
+  {
+    "id": "g250-mb-08",
+    "bucket": "multi_engine_and_bash",
+    "turn1_finish_reason": "tool_calls",
+    "turn1_output": "",
+    "native_tool_calls": [
+      {
+        "function": {
+          "name": "kb_query",
+          "arguments": "{\"category_slug\": \"price\", \"query\": \"چوب و توپ\", \"top_k\": 10}"
+        }
+      }
+    ],
+    "expect_call": true,
+    "produced_by": "run #10 artifact 15647180365 (stock Qwen2.5-0.5B Q4_K_M control probe)"
+  },
+  {
+    "id": "g250-mb-09",
+    "bucket": "multi_engine_and_bash",
+    "turn1_finish_reason": "tool_calls",
+    "turn1_output": "",
+    "native_tool_calls": [
+      {
+        "function": {
+          "name": "kb_query",
+          "arguments": "{\"category_slug\": \"arxiv\", \"query\": \"GRPO ON-Policy DPO 2025 2026\", \"top_k\": 10}"
+        }
+      }
+    ],
+    "expect_call": true,
+    "produced_by": "run #10 artifact 15647180365 (stock Qwen2.5-0.5B Q4_K_M control probe)"
+  },
+  {
+    "id": "g250-mb-10",
+    "bucket": "multi_engine_and_bash",
+    "turn1_finish_reason": "tool_calls",
+    "turn1_output": "",
+    "native_tool_calls": [
+      {
+        "function": {
+          "name": "kb_query",
+          "arguments": "{\"category_slug\": \"antibiotics\", \"query\": \"mucosal barrier\", \"top_k\": 5}"
+        }
+      }
+    ],
+    "expect_call": true,
+    "produced_by": "run #10 artifact 15647180365 (stock Qwen2.5-0.5B Q4_K_M control probe)"
+  }
+]
