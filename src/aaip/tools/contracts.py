@@ -293,7 +293,9 @@ __all__ = [
 ]
 
 
-def get_compact_tool_schemas(*, include_ask_user: bool = False) -> list[dict[str, Any]]:
+def get_compact_tool_schemas(
+    *, include_ask_user: bool = False, description_chars: int = 0
+) -> list[dict[str, Any]]:
     """Token-lean projection of the frozen contracts for *training* and *eval* prompts.
 
     Measured with the real Qwen2.5 tokenizer: the full 5-schema block is 1289 tokens against a
@@ -310,12 +312,17 @@ def get_compact_tool_schemas(*, include_ask_user: bool = False) -> list[dict[str
         props = {}
         for key, spec in (fn.get("parameters", {}).get("properties") or {}).items():
             lean = {k: v for k, v in spec.items() if k in ("type", "enum", "minimum", "maximum")}
+            if description_chars and spec.get("description"):
+                lean["description"] = str(spec["description"])[:description_chars]
             props[key] = lean or {"type": "string"}
+        entry: dict[str, Any] = {"name": fn["name"]}
+        if description_chars and fn.get("description"):
+            entry["description"] = str(fn["description"])[:description_chars]
         compact.append(
             {
                 "type": "function",
                 "function": {
-                    "name": fn["name"],
+                    **entry,
                     "parameters": {
                         "type": "object",
                         "properties": props,

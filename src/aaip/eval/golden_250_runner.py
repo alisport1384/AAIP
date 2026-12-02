@@ -747,6 +747,8 @@ def _generate_via_openai_endpoint(
             # view (a train/serve schema mismatch is its own silent failure). Cycle 44.
             from aaip.tools.contracts import get_compact_tool_schemas, get_read_only_tools
 
+            # MUST match `train_sft._default_tool_schemas()` exactly: run #8 trains on the
+            # description-free compact view, so eval renders the same view.
             tool_schemas = get_compact_tool_schemas(include_ask_user=False)
         except Exception:
             tool_schemas = []

@@ -806,3 +806,55 @@ def test_cycle44_compact_schemas_preserve_the_permission_boundary():
             assert params["properties"]["engine_group"]["enum"] == enum
     # never introduce a write/commit tool through the compact path
     assert "commit" not in " ".join(lean).lower()
+
+
+def test_cycle45_lora_gguf_preflight_catches_what_llama_cpp_rejects(tmp_path):
+    """Run #3 died with "llama-server never became healthy" on the LoRA path, with no reason.
+
+    The pre-flight must decode gguf-python's byte fields (it returns lists of ints, so a naive
+    `== b"lora"` comparison silently passes everything) and must reject a non-adapter file.
+    """
+    import importlib.util
+    from pathlib import Path as _Path
+
+    import numpy as np
+
+    pytest = __import__("pytest")
+    gguf = pytest.importorskip("gguf")
+
+    spec = importlib.util.spec_from_file_location(
+        "aaip_pipeline_under_test", _Path("scripts/aaip_cpu_full_pipeline.py")
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    def _write(path, general_type, adapter_type, arch, tensor_kind):
+        w = gguf.GGUFWriter(str(path), arch)
+        w.add_string("general.type", general_type)
+        if adapter_type:
+            w.add_string("adapter.type", adapter_type)
+            w.add_float32("adapter.lora.alpha", 16.0)
+        w.add_tensor("blk.0.attn_q.weight.lora_a", np.zeros((2, 2), dtype=tensor_kind))
+        w.write_header_to_file()
+        w.write_kv_data_to_file()
+        w.write_tensors_to_file()
+        w.close()
+
+    good = tmp_path / "good.gguf"
+    _write(good, "adapter", "lora", "qwen2", np.float16)
+    ok, detail = mod._validate_lora_gguf_sync(good)
+    assert ok, detail
+    assert "adapter" in detail and "lora" in detail
+
+    not_adapter = tmp_path / "model.gguf"
+    _write(not_adapter, "model", None, "qwen2", np.float16)
+    ok, detail = mod._validate_lora_gguf_sync(not_adapter)
+    assert not ok and "adapter" in detail
+
+    wrong_arch = tmp_path / "arch.gguf"
+    _write(wrong_arch, "adapter", "lora", "llama", np.float16)
+    ok, detail = mod._validate_lora_gguf_sync(wrong_arch)
+    assert not ok and "qwen2" in detail
+
+    ok, detail = mod._validate_lora_gguf_sync(tmp_path / "missing.gguf")
+    assert not ok

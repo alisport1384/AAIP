@@ -344,6 +344,14 @@ def stage_phase7(p: dict[str, Path]) -> None:
     log(f"GGUF-LoRA: {res}")
     if not res.get("ok"):
         raise SystemExit("❌ GGUF-LoRA export failed")
+    ok, detail = _validate_lora_gguf_sync(lora_gguf)
+    log(f"🔎 adapter pre-flight: ok={ok} :: {detail}")
+    if not ok:
+        raise SystemExit(f"❌ GGUF-LoRA is not loadable by llama.cpp: {detail}")
+    (p["work"] / "lora_adapter_preflight.json").write_text(
+        json.dumps({"ok": ok, "detail": detail, "path": str(lora_gguf)}, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
 
 
 def _health(url: str, timeout_s: int = 300, proc: "subprocess.Popen | None" = None) -> None:
@@ -361,6 +369,55 @@ def _health(url: str, timeout_s: int = 300, proc: "subprocess.Popen | None" = No
         except Exception:
             time.sleep(1.0)
     raise SystemExit(f"❌ llama-server never became healthy at {url}")
+
+
+def _validate_lora_gguf_sync(path: Path) -> tuple[bool, str]:
+    """Check the adapter GGUF's metadata the same way src/llama-adapter.cpp does.
+
+    llama.cpp refuses an adapter whose tensor dtype is not F32/F16, whose `adapter.type` is not
+    `lora`, or whose architecture differs from the base - and it does so *before* opening the
+    health endpoint. Run #3 only ever saw "never became healthy" on port 8081, with no reason.
+    Verified against a real convert_lora_to_gguf.py output: gguf-python hands back byte fields as
+    lists of ints, so every string must be decoded (a naive `== b"lora"` check silently misfires).
+    """
+    try:
+        from gguf import GGUFReader
+    except Exception as exc:  # pragma: no cover - gguf is a hard dependency of the pipeline
+        return True, f"gguf reader unavailable ({exc!r}) - skipping pre-flight check"
+    try:
+        reader = GGUFReader(str(path))
+    except Exception as exc:
+        return False, f"cannot open adapter GGUF: {exc}"
+
+    def _field(key: str):
+        field = reader.fields.get(key)
+        if field is None:
+            return None
+        try:
+            part = field.parts[field.data[0]]
+            value = part.tolist() if hasattr(part, "tolist") else part
+        except Exception:
+            return None
+        if isinstance(value, list) and value and all(isinstance(v, int) for v in value):
+            try:
+                return bytes(value).decode("utf-8", errors="replace")
+            except Exception:
+                return None
+        return value
+
+    gtype, atype = _field("general.type"), _field("adapter.type")
+    arch, alpha = _field("general.architecture"), _field("adapter.lora.alpha")
+    detail = f"general.type={gtype} adapter.type={atype} arch={arch} alpha={alpha} tensors={len(reader.tensors)}"
+    if gtype != "adapter":
+        return False, f"general.type is not 'adapter' :: {detail}"
+    if atype != "lora":
+        return False, f"adapter.type is not 'lora' :: {detail}"
+    if arch != "qwen2":
+        return False, f"architecture {arch!r} does not match base qwen2 :: {detail}"
+    names = {getattr(t.tensor_type, "name", str(t.tensor_type)) for t in reader.tensors}
+    if not names or any(n not in ("F16", "F32") for n in names):
+        return False, f"adapter tensors must be F16/F32, got {sorted(names)} :: {detail}"
+    return True, detail
 
 
 def _gguf_identity(path: Path) -> str:
@@ -385,6 +442,10 @@ def stage_eval(p: dict[str, Path], *, limit: int, buckets: str, port: int, stage
     if use_lora:
         if not lora.exists():
             raise SystemExit("❌ GGUF-LoRA missing -> run --stage phase7 first")
+        ok, detail = _validate_lora_gguf_sync(lora)
+        log(f"🔎 adapter pre-flight: ok={ok} :: {detail}")
+        if not ok:
+            raise SystemExit(f"❌ refusing to start a server with an unusable adapter: {detail}")
         # plain --lora applies the adapter at scale 1.0; `--lora-scaled` wants "FNAME,SCALE" and a
         # wrong separator makes llama-server exit before it ever opens the health endpoint.
         cmd += ["--lora", str(lora)]
