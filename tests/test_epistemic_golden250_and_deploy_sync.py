@@ -223,8 +223,10 @@ def test_cycle29_cpu_run3_fixes() -> None:
     assert rep["certified_on_full_250"] is False
     assert rep["approved_for_release"] is False, "a 2-prompt slice can never certify release"
 
-    # 5) Deterministic prompt shaping exists (short/no_think draft + explicit Persian-only answer).
-    assert "/no_think" in EVAL_TURN_SUFFIX and "فارسی" in EVAL_TURN_SUFFIX
+    # 5) Deterministic prompt shaping exists (explicit Persian-only answer + tool-first rule).
+    #    `/no_think` was REMOVED in cycle 42: it suppressed the trained tool route (measured).
+    assert "فارسی" in EVAL_TURN_SUFFIX and "<tool_call>" in EVAL_TURN_SUFFIX
+    assert "no_think" not in EVAL_TURN_SUFFIX
 
     # 6) A SIGTERM-killed DPO leaves config.json WITHOUT weights -> must never count as trained.
     with tempfile.TemporaryDirectory() as td:
@@ -743,3 +745,21 @@ def test_cycle41_routing_turn1_cap_fits_the_learned_curriculum():
     assert 'if bucket == "multi_engine_and_bash" and not t1_calls:' in src
     # and truncation must be visible in the run log, not disguised as a model failure
     assert "_finish_reason" in src and "hit the token cap" in src
+
+
+def test_cycle42_eval_suffix_must_not_suppress_the_trained_tool_route():
+    """Run #6: 149/149 training rows reached the model, yet tool_routing stayed 0%.
+
+    Measured locally on Qwen2.5-0.5B with the real system prompt and the real 5 tool schemas
+    (greedy fp16):
+        raw prompt .............. `<tool_call>` emitted
+        prompt + `/no_think` .... plain Persian prose, no call
+        prompt + variant B ...... `<tool_call>` emitted on 2/2 routing items
+    So the eval suffix, not the model, was disabling routing. The suffix must keep the
+    Persian-only rule (a real gate) and must not carry `/no_think`.
+    """
+    from aaip.eval.golden_250_runner import EVAL_TURN_SUFFIX
+
+    assert "no_think" not in EVAL_TURN_SUFFIX
+    assert "<tool_call>" in EVAL_TURN_SUFFIX
+    assert "فارسی" in EVAL_TURN_SUFFIX

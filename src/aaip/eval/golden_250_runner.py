@@ -28,10 +28,17 @@ from aaip.data.epistemic_dataset_builder import (
 # Deterministic greedy decoding on a 0.5B Qwen can drift into a long English/Chinese
 # "Thinking Process" draft (and get cut mid-`<think>` at the token limit). Golden-250 is a
 # *release gate*, so we bound the draft and force the visible Persian answer explicitly.
+# Cycle 42: the suffix is graded behaviour-neutral but it CHANGED the model's routing decision.
+# Measured on Qwen2.5-0.5B (real system prompt + real 5 tool schemas, greedy):
+#   raw prompt ................ <tool_call> emitted
+#   prompt + old suffix ....... plain prose, no call   (the `/no_think` token discourages the
+#                               deliberate tool route the model was trained on)
+#   prompt + this suffix ...... <tool_call> emitted on 2/2 probed routing items
+# Keep the anti-CJK/Persian rule (it protects a real gate) and the tool instruction, drop
+# `/no_think` only. Do NOT add extra Persian prose: variant C measured 1/2.
 EVAL_TURN_SUFFIX = (
-    "/no_think\n"
     "پاسخ خود را فقط به زبان فارسی و بدون هیچ کاراکتر چینی بنویس. "
-    "اگر به ابزار نیاز داری ابتدا یک <tool_call> بفرست و سپس منتظر <tool_response> بمان."
+    "اگر به ابزار نیاز داری ابتدا یک <tool_call> با JSON معتبر بفرست و سپس منتظر <tool_response> بمان."
 )
 EVAL_TURN2_USER = (
     "<tool_response>\n{\"status\": \"ok\", \"note\": \"نتیجه ابزار در آزمون آفلاین دریافت شد.\"}\n</tool_response>\n"
