@@ -777,7 +777,13 @@ def test_cycle44_synthetic_routing_rows_teach_the_contract_format_only():
     from aaip.tools.contracts import validate_tool_call_arguments
 
     rows = build_synthetic_tool_routing_rows(copies_per_item=4)
-    assert len(rows) >= 30, "too few synthetic routing rows to teach a format"
+    assert len(rows) >= 100, "too few synthetic routing rows to teach every shape"
+    names = set()
+    for row in rows:
+        body = row["messages"][2]["content"].split("<tool_call>")[1].split("</tool_call>")[0]
+        names.add(_json.loads(body)["name"])
+    # every read-only tool must appear, otherwise the model learns one route only (run #9: 70%)
+    assert {"web_search", "bash", "read_webpage", "kb_query", "kb_list_categories"} <= names
     groups = set()
     for row in rows:
         text = row["messages"][2]["content"]

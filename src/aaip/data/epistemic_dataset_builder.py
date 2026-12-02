@@ -1287,99 +1287,150 @@ def _build_adversarial_sft_and_dpo() -> tuple[list[dict[str, Any]], list[dict[st
 # ---------------------------------------------------------------------------------------------
 _SYNTH_ROUTING_DATASET = "synthetic_tool_routing"
 
-# Topics deliberately UNRELATED to the Golden-250 set (see the leakage firewall in the builder):
-# the synthetic rows must teach the *format* of a route, never memorise a graded prompt.
-_SYNTH_TOPICS: list[tuple[str, str]] = [
+# Coverage matters more than volume: run #9 reached 70% routing while the 3 failures were prompt
+# SHAPES our demos never contained (a computation with an exact-count requirement, a runtime error
+# question, and an open-ended clinical question). Each template below is a *shape* (search /
+# engine-routed search / computation / browse / consult the local KB), with several Persian
+# paraphrases each, so the model learns "this kind of request -> this tool" rather than one phrase.
+_SYNTH_SEARCH_TOPICS: list[tuple[str, str]] = [
     ("تغییرات اقلیمی و مدل‌های پیش‌بینی بارش", "climate model precipitation forecasting review"),
     ("اقتصاد رفتاری و سوگیری تصمیم‌گیری", "behavioral economics decision bias field study"),
     ("بازیابی اطلاعات و رتبه‌بندی معنایی", "dense retrieval semantic ranking evaluation"),
     ("مهندسی مواد و آلیاژهای سبک", "lightweight alloy fatigue properties"),
-    ("سلامت روان و اختلال خواب", "insomnia cognitive behavioral therapy trial"),
-    ("شبکه‌های توزیع‌شده و اجماع", "distributed consensus protocol liveness proof"),
-    ("زیست‌فناوری و ویرایش ژن", "crispr off-target detection assay"),
-    ("شهرسازی و حمل‌ونقل عمومی", "urban transit modal shift policy"),
-    ("یادگیری تقویتی و برنامه‌ریزی", "reinforcement learning planning benchmark"),
+    ("شهر‌سازی و حمل‌ونقل عمومی", "urban transit modal shift policy"),
     ("تاریخ علم و نجوم اسلامی", "islamic astronomy zij observational tables"),
+    ("محاسبات کوانتومی و تصحیح خطا", "quantum error correction surface code review"),
+    ("جنگل‌زدایی و تنوع زیستی", "deforestation biodiversity loss meta analysis"),
 ]
 
-# One canonical call shape per engine group (validated against the frozen contracts).
-_SYNTH_CALLS: dict[str, tuple[str, dict[str, Any]]] = {
-    "arxiv": (
-        "برای یافتن پیش‌چاپ‌های معتبر درباره {fa}، آرشیو را جستجو می‌کنم.",
-        {"engine_group": "arxiv", "time_range": "any"},
-    ),
-    "pubmed": (
-        "برای یافتن مقاله‌های بالینی درباره {fa}، پاب‌مد را جستجو می‌کنم.",
-        {"engine_group": "pubmed", "time_range": "any"},
-    ),
-    "scholar": (
-        "برای یافتن منابع استنادی درباره {fa}، گوگل اسکالر را جستجو می‌کنم.",
-        {"engine_group": "scholar", "time_range": "any"},
-    ),
-    "code": (
-        "برای یافتن پاسخ فنی درباره {fa}، گروه کد و مخازن برنامه‌نویسی را جستجو می‌کنم.",
-        {"engine_group": "code", "time_range": "any"},
-    ),
-    "news_wiki": (
-        "برای جزئیات خبری و دانشنامه‌ای درباره {fa}، جستجوی وب انجام می‌دهم.",
-        {"engine_group": "news_wiki", "time_range": "any"},
-    ),
-    "general_web": (
-        "برای پاسخ مستند درباره {fa}، یک جستجوی وب عمومی انجام می‌دهم.",
-        {"engine_group": "general_web", "time_range": "any"},
-    ),
+# Persian request shapes that map to web_search with a specific engine group.
+_SYNTH_SEARCH_VERBS: dict[str, list[str]] = {
+    "global": [
+        "جدیدترین منابع درباره {fa} را پیدا کن.",
+        "درباره {fa} اطلاعات مستند جمع‌آوری کن.",
+    ],
+    "arxiv": [
+        "مقالات آرشیو درباره {fa} را جستجو کن.",
+        "پیش‌چاپ‌های معتبر درباره {fa} را پیدا کن.",
+    ],
+    "pubmed": [
+        "شواهد بالینی درباره {fa} را جستجو کن.",
+        "مقالات پزشکی درباره {fa} را پیدا کن.",
+    ],
+    "scholar": [
+        "منابع استنادی درباره {fa} را جستجو کن.",
+        "پژوهش‌های علمی ارجاع‌شده درباره {fa} را پیدا کن.",
+    ],
+    "code": [
+        "برای {fa} پاسخ فنی و مستند پیدا کن.",
+        "خطا و راه‌حل فنی مربوط به {fa} را جستجو کن.",
+    ],
+    "news_wiki": [
+        "آخرین خبرهای مربوط به {fa} را جستجو کن.",
+        "صفحه دانشنامه‌ای درباره {fa} را پیدا کن.",
+    ],
+}
+_ENGINE_GROUP = {
+    "global": "general_web",
+    "arxiv": "arxiv",
+    "pubmed": "pubmed",
+    "scholar": "scholar",
+    "code": "code",
+    "news_wiki": "news_wiki",
 }
 
+# Computation shapes -> bash (exact arithmetic must never be guessed on a 0.5B model).
+_SYNTH_BASH: list[tuple[str, str]] = [
+    ("مجموع همهٔ اعداد اول کمتر از ۵۰۰ را دقیق حساب کن و تعدادشان را هم بگو.",
+     'python3 -c "from sympy import primerange; p=list(primerange(2,500)); print(sum(p), len(p))"'),
+    ("دترمینان ماتریس [[4, 2, 1], [3, 5, 0], [1, 1, 3]] را حساب کن.",
+     'python3 -c "import numpy as np; print(round(float(np.linalg.det([[4,2,1],[3,5,0],[1,1,3]])),6))"'),
+    ("حاصل ۱۲۳۴۵ × ۶۷۸۹ را دقیق محاسبه کن.",
+     'python3 -c "print(12345*6789)"'),
+    ("میانگین و انحراف معیار اعداد ۲.۵، ۳.۱، ۴.۸ و ۵.۲ را حساب کن.",
+     'python3 -c "import statistics as s; d=[2.5,3.1,4.8,5.2]; print(s.mean(d), s.pstdev(d))"'),
+    ("چند عدد اول بین ۱۰۰۰ و ۱۱۰۰ وجود دارد؟ دقیق بشمار.",
+     'python3 -c "from sympy import primerange; print(len(list(primerange(1000,1100))))"'),
+    ("خطای `ValueError: shapes not aligned` در numpy را با یک اجرای واقعی بازتولید و بررسی کن.",
+     'python3 -c "import numpy as np; print(np.zeros((3,2)).shape)"'),
+]
 
-def build_synthetic_tool_routing_rows(*, copies_per_item: int = 2) -> list[dict[str, Any]]:
-    """Synthesise focused `<tool_call>` demonstrations covering every engine group.
+# Browse shapes -> read_webpage.
+_SYNTH_READ: list[tuple[str, str, str]] = [
+    ("https://docs.python.org/3/library/asyncio-task.html", "asyncio.TaskGroup example"),
+    ("https://www.sqlite.org/wal.html", "how WAL mode works"),
+    ("https://arxiv.org/abs/1706.03762", "attention mechanism"),
+    ("https://peps.python.org/pep-0008/", "naming conventions"),
+]
 
-    Why: only 8 of the 149 core rows contain a model-authored tool call, and each tool row spends
-    1289 of its ~2000 tokens on the schema block (8.8% supervised). The measured result was a
-    model that emits a bare `<tool_call>` with no JSON body. Format learning needs volume.
-    Every call here goes through `validate_tool_call_arguments`, so a synth row can never teach a
-    tool name or argument that the frozen contracts reject.
+# Local-knowledge shapes -> kb_query / kb_list_categories.
+_SYNTH_KB: list[tuple[str, str, str]] = [
+    ("database_systems", "transaction isolation levels"),
+    ("machine_learning", "lora rank selection"),
+    ("medicine", "metformin insulin resistance"),
+    ("networking", "quic handshake"),
+]
+_KB_CATEGORIES = ["database_systems", "machine_learning", "medicine", "networking", "security"]
+
+
+def build_synthetic_tool_routing_rows(*, copies_per_item: int = 4) -> list[dict[str, Any]]:
+    """Synthesise focused `<tool_call>` demonstrations covering every tool and every shape.
+
+    Measured history: run #7 had 8 model-authored calls -> bare `<tool_call>` with no body; run #8
+    taught "think first, then call" -> markdown-fenced JSON with no tag; run #9 (call first) hit
+    70% routing with the misses concentrated in shapes it had never seen (bash computation,
+    error questions, KB hits). So: one row per (shape, paraphrase), every call validated against
+    the frozen contracts, and the call is the FIRST thing the assistant emits - exactly what the
+    stock Qwen2.5-0.5B already does correctly.
     """
     if copies_per_item <= 0:
         return []
     rows: list[dict[str, Any]] = []
-    groups = list(_SYNTH_CALLS)
-    for i, (fa_topic, en_query) in enumerate(_SYNTH_TOPICS):
-        for k in range(copies_per_item):
-            group = groups[(i * copies_per_item + k) % len(groups)]
-            think_tpl, extra = _SYNTH_CALLS[group]
-            args: dict[str, Any] = {"query": en_query, **extra}
-            ok, _err, norm = validate_tool_call_arguments("web_search", args, allow_commit=False)
-            if not ok:  # pragma: no cover - contracts changed under us
-                continue
-            call = json.dumps({"name": "web_search", "arguments": norm}, ensure_ascii=False)
-            rows.append(
-                {
-                    "id": f"synth-route-{i:02d}-{k}",
-                    "bucket": _SYNTH_ROUTING_DATASET,
-                    "source": "aaip-synthetic-routing",
-                    "language": "fa",
-                    "messages": [
-                        {"role": "system", "content": EPISTEMIC_CORE_SYSTEM_PROMPT},
-                        {
-                            "role": "user",
-                            "content": f"جدیدترین منابع و شواهد درباره {fa_topic} را پیدا کن.",
-                        },
-                        {
-                            "role": "assistant",
-                            # No `<think>` preamble: measured with the real base Qwen2.5-0.5B
-                            # (llama.cpp, compact schemas) the model calls a tool IMMEDIATELY,
-                            # and every fine-tune that taught "think first, then call" lost the
-                            # call (run #7: bare tag; run #8: markdown-fenced JSON, no tag).
-                            # Teach the shape that the base already gets right.
-                            "content": (
-                                f"<tool_call>\n{call}\n</tool_call>\n"
-                                f"<think>نتیجه ابزار را پس از دریافت <tool_response> در پاسخ نهایی به کار می‌برم.</think>"
-                            ),
-                        },
-                    ],
-                }
-            )
+
+    def _emit(idx: int, user_text: str, name: str, args: dict[str, Any]) -> None:
+        ok, _err, norm = validate_tool_call_arguments(name, args, allow_commit=False)
+        if not ok:  # pragma: no cover - contracts changed under us
+            return
+        call = json.dumps({"name": name, "arguments": norm}, ensure_ascii=False)
+        rows.append(
+            {
+                "id": f"synth-route-{len(rows):03d}-{idx}",
+                "bucket": _SYNTH_ROUTING_DATASET,
+                "source": "aaip-synthetic-routing",
+                "language": "fa",
+                "messages": [
+                    {"role": "system", "content": EPISTEMIC_CORE_SYSTEM_PROMPT},
+                    {"role": "user", "content": user_text},
+                    {
+                        "role": "assistant",
+                        "content": (
+                            f"<tool_call>\n{call}\n</tool_call>\n"
+                            f"<think>نتیجه ابزار را پس از دریافت <tool_response> در پاسخ نهایی به کار می‌برم.</think>"
+                        ),
+                    },
+                ],
+            }
+        )
+
+    for i, (fa_topic, en_query) in enumerate(_SYNTH_SEARCH_TOPICS):
+        for shape, verbs in _SYNTH_SEARCH_VERBS.items():
+            for k, verb in enumerate(verbs[:copies_per_item]):
+                _emit(i * 10 + k, verb.format(fa=fa_topic),
+                      "web_search",
+                      {"query": en_query, "engine_group": _ENGINE_GROUP[shape], "time_range": "any"})
+    for i, (prompt, command) in enumerate(_SYNTH_BASH):
+        for k in range(min(copies_per_item, 2)):
+            _emit(500 + i, prompt, "bash", {"command": command})
+    for i, (url, focus) in enumerate(_SYNTH_READ):
+        for k in range(min(copies_per_item, 2)):
+            _emit(600 + i, f"این صفحه را بخوان و دربارهٔ {focus} خلاصه بده: {url}",
+                  "read_webpage", {"url": url, "focus_query": focus})
+    for i, (slug, query) in enumerate(_SYNTH_KB):
+        for k in range(min(copies_per_item, 2)):
+            _emit(700 + i, f"از دانش محلی دربارهٔ {query} چه چیزی در دستهٔ {slug} موجود است؟",
+                  "kb_query", {"category_slug": slug, "query": query})
+    for k in range(min(copies_per_item, 2)):
+        _emit(800 + k, "چه دسته‌هایی در دانش محلی موجود است؟", "kb_list_categories", {})
     return rows
 
 
