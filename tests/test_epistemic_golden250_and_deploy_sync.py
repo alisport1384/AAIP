@@ -781,7 +781,11 @@ def test_cycle44_synthetic_routing_rows_teach_the_contract_format_only():
     groups = set()
     for row in rows:
         text = row["messages"][2]["content"]
-        assert "<think>" in text and text.count("</think>") == 1
+        # Cycle 46: the call must be the FIRST thing the assistant emits. The real base model
+        # calls a tool immediately, and every "think first, then call" fine-tune lost the call.
+        assert text.lstrip().startswith("<tool_call>"), "synthetic row must open with the call"
+        assert text.count("<think>") == text.count("</think>") <= 1
+        assert text.split("</tool_call>")[1].strip().startswith("<think>")
         call = _json.loads(text.split("<tool_call>")[1].split("</tool_call>")[0].strip())
         ok, err, _ = validate_tool_call_arguments(call["name"], call["arguments"], allow_commit=False)
         assert ok, err

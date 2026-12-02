@@ -105,6 +105,20 @@ jobs:
           SKIP7: ${{ inputs.skip_phase7 }}
         run: |
           set -uo pipefail
+          # CONTROL (Cycle 46): the stock Qwen2.5-0.5B GGUF must pass the same routing probe.
+          # Measured: it emits `<tool_call>{"name":..,"arguments":..}</tool_call>` immediately.
+          # If this control ever fails, the probe - not the model - is broken, and a 0% score
+          # below must not be blamed on the fine-tune.
+          python scripts/aaip_fetch_control_gguf.py || true
+          CONTROL="${PWD}/outputs/AAIP_Epistemic_CPU_v2/base_control_qwen2.5-0.5b-instruct-q4_k_m.gguf"
+          if [ -f "${CONTROL}" ]; then
+            python scripts/aaip_cpu_full_pipeline.py --stage eval --limit 10 \
+              --buckets multi_engine_and_bash --port 8083 --model-path "${CONTROL}" \
+              || echo "::warning::base-model control failed the routing probe (probe may be broken)"
+          else
+            echo "::warning::base-model control GGUF unavailable - skipping the control probe"
+          fi
+
           # The routing probe is the acceptance criterion: it must FAIL the job when routing
           # regresses, instead of printing a warning under a green check (run #3's failure mode).
           python scripts/aaip_cpu_full_pipeline.py --stage eval --limit 10 \

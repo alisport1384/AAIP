@@ -1367,9 +1367,14 @@ def build_synthetic_tool_routing_rows(*, copies_per_item: int = 2) -> list[dict[
                         },
                         {
                             "role": "assistant",
+                            # No `<think>` preamble: measured with the real base Qwen2.5-0.5B
+                            # (llama.cpp, compact schemas) the model calls a tool IMMEDIATELY,
+                            # and every fine-tune that taught "think first, then call" lost the
+                            # call (run #7: bare tag; run #8: markdown-fenced JSON, no tag).
+                            # Teach the shape that the base already gets right.
                             "content": (
-                                f"<think>\n{think_tpl.format(fa=fa_topic)}\n</think>\n"
-                                f"<tool_call>\n{call}\n</tool_call>"
+                                f"<tool_call>\n{call}\n</tool_call>\n"
+                                f"<think>نتیجه ابزار را پس از دریافت <tool_response> در پاسخ نهایی به کار می‌برم.</think>"
                             ),
                         },
                     ],
@@ -1403,7 +1408,7 @@ def validate_epistemic_row(row: dict[str, Any], *, allow_commit: bool = False) -
     if not assistant_turns:
         errors.append("no assistant turns present")
 
-    require_think = row.get("bucket") != "persian_replay"
+    require_think = row.get("bucket") not in ("persian_replay", _SYNTH_ROUTING_DATASET)
     for idx, turn in enumerate(assistant_turns):
         text = str(turn.get("content", ""))
         if not text.strip():

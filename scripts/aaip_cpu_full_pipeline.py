@@ -426,9 +426,9 @@ def _gguf_identity(path: Path) -> str:
 
 
 def stage_eval(p: dict[str, Path], *, limit: int, buckets: str, port: int, stage: str,
-               use_lora: bool) -> None:
+               use_lora: bool, model_override: Path | None = None) -> None:
     log(f"\n=== [5/6] Golden-250 eval ({stage}, limit={limit}, lora={use_lora}) ===")
-    q4 = p["gguf"] / "aaip-epistemic-core-0.5b-Q4_K_M.gguf"
+    q4 = Path(model_override) if model_override else p["gguf"] / "aaip-epistemic-core-0.5b-Q4_K_M.gguf"
     lora = p["gguf"] / "AAIP-Adversarial-DoRA-r8-f16.gguf"
     if not q4.exists():
         raise SystemExit("❌ Q4_K_M GGUF missing -> run --stage gguf first")
@@ -536,6 +536,10 @@ def main() -> None:
     ap.add_argument("--buckets", default="", help="e.g. multi_engine_and_bash for a 50s routing probe.")
     ap.add_argument("--port", type=int, default=8081)
     ap.add_argument("--eval-stage", default="phase6_core", choices=["phase6_core", "phase7_adversarial"])
+    ap.add_argument(
+        "--model-path", default="",
+        help="Evaluate a specific GGUF instead of our Q4_K_M (used for the base-model control).",
+    )
     ap.add_argument("--lora", action="store_true", help="Apply the Phase-7 GGUF-LoRA during eval.")
     args = ap.parse_args()
 
@@ -580,7 +584,8 @@ def main() -> None:
             log(f"::warning::Phase 7 skipped: {exc}")
     if args.stage == "eval":
         stage_eval(p, limit=args.limit, buckets=args.buckets, port=args.port,
-                   stage=args.eval_stage, use_lora=args.lora)
+                   stage=args.eval_stage, use_lora=args.lora,
+                   model_override=Path(args.model_path) if args.model_path else None)
     if args.stage in ("all", "upload"):
         stage_upload(p)
 
