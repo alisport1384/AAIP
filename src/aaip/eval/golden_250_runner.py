@@ -743,9 +743,11 @@ def _generate_via_openai_endpoint(
     tool_schemas: list[dict[str, Any]] = []
     if native_tools:
         try:
-            from aaip.tools.contracts import get_read_only_tools
+            # Compact schemas: training renders the compact view, so eval MUST render the same
+            # view (a train/serve schema mismatch is its own silent failure). Cycle 44.
+            from aaip.tools.contracts import get_compact_tool_schemas, get_read_only_tools
 
-            tool_schemas = get_read_only_tools(include_ask_user=False)
+            tool_schemas = get_compact_tool_schemas(include_ask_user=False)
         except Exception:
             tool_schemas = []
 

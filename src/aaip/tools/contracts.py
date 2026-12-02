@@ -287,6 +287,41 @@ __all__ = [
     "compute_file_sha256",
     "get_arbiter_commit_tools",
     "get_read_only_tools",
+    "get_compact_tool_schemas",
     "load_tool_contracts",
     "validate_tool_call_arguments",
 ]
+
+
+def get_compact_tool_schemas(*, include_ask_user: bool = False) -> list[dict[str, Any]]:
+    """Token-lean projection of the frozen contracts for *training* and *eval* prompts.
+
+    Measured with the real Qwen2.5 tokenizer: the full 5-schema block is 1289 tokens against a
+    ~600-token Persian prompt, i.e. 68% of every tool row is schema boilerplate and a single
+    training row ends up 8.8% supervised. Keeping every tool NAME and argument NAME (that is what
+    has to be learned) while dropping long descriptions cuts the block to ~1/3 without touching
+    the permission boundary: names, required lists and enums are all preserved verbatim, and this
+    function can only ever read `read_only_tools`.
+    """
+    tools = get_read_only_tools(include_ask_user=include_ask_user)
+    compact: list[dict[str, Any]] = []
+    for tool in tools:
+        fn = tool["function"]
+        props = {}
+        for key, spec in (fn.get("parameters", {}).get("properties") or {}).items():
+            lean = {k: v for k, v in spec.items() if k in ("type", "enum", "minimum", "maximum")}
+            props[key] = lean or {"type": "string"}
+        compact.append(
+            {
+                "type": "function",
+                "function": {
+                    "name": fn["name"],
+                    "parameters": {
+                        "type": "object",
+                        "properties": props,
+                        "required": list(fn.get("parameters", {}).get("required") or []),
+                    },
+                },
+            }
+        )
+    return compact

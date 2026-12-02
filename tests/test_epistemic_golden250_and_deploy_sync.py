@@ -763,3 +763,46 @@ def test_cycle42_eval_suffix_must_not_suppress_the_trained_tool_route():
     assert "no_think" not in EVAL_TURN_SUFFIX
     assert "<tool_call>" in EVAL_TURN_SUFFIX
     assert "فارسی" in EVAL_TURN_SUFFIX
+
+
+def test_cycle44_synthetic_routing_rows_teach_the_contract_format_only():
+    """Run #7 diagnosis: the trained model emitted `<tool_call>` with NO JSON body.
+
+    Cause: 8 model-authored calls out of 270 rows and 8.8% supervised tokens. Fix: synthesised
+    routing rows + a compact schema view. Guards below keep that fix honest.
+    """
+    import json as _json
+
+    from aaip.data.epistemic_dataset_builder import build_synthetic_tool_routing_rows
+    from aaip.tools.contracts import validate_tool_call_arguments
+
+    rows = build_synthetic_tool_routing_rows(copies_per_item=4)
+    assert len(rows) >= 30, "too few synthetic routing rows to teach a format"
+    groups = set()
+    for row in rows:
+        text = row["messages"][2]["content"]
+        assert "<think>" in text and text.count("</think>") == 1
+        call = _json.loads(text.split("<tool_call>")[1].split("</tool_call>")[0].strip())
+        ok, err, _ = validate_tool_call_arguments(call["name"], call["arguments"], allow_commit=False)
+        assert ok, err
+        groups.add(call["arguments"].get("engine_group") or call["name"])
+    # every engine group must be represented, otherwise routing is unbalanced
+    for g in ("arxiv", "pubmed", "scholar", "code", "news_wiki", "general_web"):
+        assert g in groups
+
+
+def test_cycle44_compact_schemas_preserve_the_permission_boundary():
+    from aaip.tools.contracts import get_compact_tool_schemas, get_read_only_tools
+
+    full = {t["function"]["name"]: t for t in get_read_only_tools(include_ask_user=False)}
+    lean = {t["function"]["name"]: t for t in get_compact_tool_schemas(include_ask_user=False)}
+    assert set(full) == set(lean), "compact view must expose exactly the same tools"
+    for name, tool in lean.items():
+        params = tool["function"]["parameters"]
+        assert set(params["properties"]) == set(full[name]["function"]["parameters"]["properties"])
+        assert params.get("required") == full[name]["function"]["parameters"].get("required")
+        enum = full[name]["function"]["parameters"]["properties"].get("engine_group", {}).get("enum")
+        if enum:
+            assert params["properties"]["engine_group"]["enum"] == enum
+    # never introduce a write/commit tool through the compact path
+    assert "commit" not in " ".join(lean).lower()

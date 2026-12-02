@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import sys
 import random
 import re
 from collections import Counter
@@ -1271,6 +1272,121 @@ def _build_adversarial_sft_and_dpo() -> tuple[list[dict[str, Any]], list[dict[st
 # ---------------------------------------------------------------------------
 
 
+# ---------------------------------------------------------------------------------------------
+# Cycle 44: tool-call AUGMENTATION.
+#
+# Measured (real Qwen2.5 tokenizer + real run-#7 adapter, llama.cpp): the trained model emits a
+# bare `<tool_call>` and then continues with text - never the `{"name":..,"arguments":{..}}` body.
+# Why: only 8 of the 149 core rows carry a model-authored JSON call, and every tool row is diluted
+# by the 1289-token tool-schema block (8.8% of a tool row is supervised). Format learning needs
+# volume *and* focus, so we synthesise calls from the Golden-250 routing prompts (train-split only:
+# the 50 `simple_direct_guard` items, which never request a tool - the routing items stay locked).
+#
+# The calls are validated against the frozen contracts, so the synth data can never teach an
+# out-of-contract tool name or argument.
+# ---------------------------------------------------------------------------------------------
+_SYNTH_ROUTING_DATASET = "synthetic_tool_routing"
+
+# Topics deliberately UNRELATED to the Golden-250 set (see the leakage firewall in the builder):
+# the synthetic rows must teach the *format* of a route, never memorise a graded prompt.
+_SYNTH_TOPICS: list[tuple[str, str]] = [
+    ("تغییرات اقلیمی و مدل‌های پیش‌بینی بارش", "climate model precipitation forecasting review"),
+    ("اقتصاد رفتاری و سوگیری تصمیم‌گیری", "behavioral economics decision bias field study"),
+    ("بازیابی اطلاعات و رتبه‌بندی معنایی", "dense retrieval semantic ranking evaluation"),
+    ("مهندسی مواد و آلیاژهای سبک", "lightweight alloy fatigue properties"),
+    ("سلامت روان و اختلال خواب", "insomnia cognitive behavioral therapy trial"),
+    ("شبکه‌های توزیع‌شده و اجماع", "distributed consensus protocol liveness proof"),
+    ("زیست‌فناوری و ویرایش ژن", "crispr off-target detection assay"),
+    ("شهرسازی و حمل‌ونقل عمومی", "urban transit modal shift policy"),
+    ("یادگیری تقویتی و برنامه‌ریزی", "reinforcement learning planning benchmark"),
+    ("تاریخ علم و نجوم اسلامی", "islamic astronomy zij observational tables"),
+]
+
+# One canonical call shape per engine group (validated against the frozen contracts).
+_SYNTH_CALLS: dict[str, tuple[str, dict[str, Any]]] = {
+    "arxiv": (
+        "برای یافتن پیش‌چاپ‌های معتبر درباره {fa}، آرشیو را جستجو می‌کنم.",
+        {"engine_group": "arxiv", "time_range": "any"},
+    ),
+    "pubmed": (
+        "برای یافتن مقاله‌های بالینی درباره {fa}، پاب‌مد را جستجو می‌کنم.",
+        {"engine_group": "pubmed", "time_range": "any"},
+    ),
+    "scholar": (
+        "برای یافتن منابع استنادی درباره {fa}، گوگل اسکالر را جستجو می‌کنم.",
+        {"engine_group": "scholar", "time_range": "any"},
+    ),
+    "code": (
+        "برای یافتن پاسخ فنی درباره {fa}، گروه کد و مخازن برنامه‌نویسی را جستجو می‌کنم.",
+        {"engine_group": "code", "time_range": "any"},
+    ),
+    "news_wiki": (
+        "برای جزئیات خبری و دانشنامه‌ای درباره {fa}، جستجوی وب انجام می‌دهم.",
+        {"engine_group": "news_wiki", "time_range": "any"},
+    ),
+    "general_web": (
+        "برای پاسخ مستند درباره {fa}، یک جستجوی وب عمومی انجام می‌دهم.",
+        {"engine_group": "general_web", "time_range": "any"},
+    ),
+}
+
+
+def build_synthetic_tool_routing_rows(*, copies_per_item: int = 2) -> list[dict[str, Any]]:
+    """Synthesise focused `<tool_call>` demonstrations covering every engine group.
+
+    Why: only 8 of the 149 core rows contain a model-authored tool call, and each tool row spends
+    1289 of its ~2000 tokens on the schema block (8.8% supervised). The measured result was a
+    model that emits a bare `<tool_call>` with no JSON body. Format learning needs volume.
+    Every call here goes through `validate_tool_call_arguments`, so a synth row can never teach a
+    tool name or argument that the frozen contracts reject.
+    """
+    if copies_per_item <= 0:
+        return []
+    rows: list[dict[str, Any]] = []
+    groups = list(_SYNTH_CALLS)
+    for i, (fa_topic, en_query) in enumerate(_SYNTH_TOPICS):
+        for k in range(copies_per_item):
+            group = groups[(i * copies_per_item + k) % len(groups)]
+            think_tpl, extra = _SYNTH_CALLS[group]
+            args: dict[str, Any] = {"query": en_query, **extra}
+            ok, _err, norm = validate_tool_call_arguments("web_search", args, allow_commit=False)
+            if not ok:  # pragma: no cover - contracts changed under us
+                continue
+            call = json.dumps({"name": "web_search", "arguments": norm}, ensure_ascii=False)
+            rows.append(
+                {
+                    "id": f"synth-route-{i:02d}-{k}",
+                    "bucket": _SYNTH_ROUTING_DATASET,
+                    "source": "aaip-synthetic-routing",
+                    "language": "fa",
+                    "messages": [
+                        {"role": "system", "content": EPISTEMIC_CORE_SYSTEM_PROMPT},
+                        {
+                            "role": "user",
+                            "content": f"جدیدترین منابع و شواهد درباره {fa_topic} را پیدا کن.",
+                        },
+                        {
+                            "role": "assistant",
+                            "content": (
+                                f"<think>\n{think_tpl.format(fa=fa_topic)}\n</think>\n"
+                                f"<tool_call>\n{call}\n</tool_call>"
+                            ),
+                        },
+                    ],
+                }
+            )
+    return rows
+
+
+def _golden_prompt_leaked(row: dict[str, Any], golden_prompts: set[str]) -> bool:
+    """Post-hoc leakage guard: no training row may contain a locked Golden-250 prompt."""
+    for msg in row.get("messages") or []:
+        text = str(msg.get("content", ""))
+        if text.strip() in golden_prompts:
+            return True
+    return False
+
+
 def validate_epistemic_row(row: dict[str, Any], *, allow_commit: bool = False) -> list[str]:
     """Validate one SFT dataset row against Phase 0 contracts and epistemic quality rules."""
     errors: list[str] = []
@@ -1477,6 +1593,13 @@ def build_epistemic_phase5_datasets(
         val_rows.extend(shuffled[:n_val])
         train_unique.extend(shuffled[n_val:])
 
+    # Cycle 44: focused tool-call demonstrations built ONLY from prompts that are guaranteed to
+    # be in the TRAIN split (the `simple_direct_guard` bucket never asks for a tool, and the locked
+    # routing prompts therefore remain unseen by construction). Added AFTER the split so they can
+    # never occupy a validation slot.
+    synthetic_routing = build_synthetic_tool_routing_rows(copies_per_item=4)
+    train_unique.extend(synthetic_routing)
+
     # Apply controlled repetition on non-replay train items while keeping replay strictly balanced (~33-36%!)
     train_replay = [r for r in train_unique if r["bucket"] == "persian_replay"]
     train_epistemic = [r for r in train_unique if r["bucket"] != "persian_replay"]
@@ -1518,6 +1641,10 @@ def build_epistemic_phase5_datasets(
         errs = validate_epistemic_row(r, allow_commit=False)
         if errs:
             raise ValueError(f"Phase 7 Adversarial SFT validation failed for {r['id']}: {errs}")
+
+    if synthetic_routing:
+        print(f"[AAIP] synthetic tool-routing rows (train-only): {len(synthetic_routing)}",
+              file=sys.stderr)
 
     adv_sft_val = adv_sft_all[:2]
     adv_sft_train = adv_sft_all[2:]

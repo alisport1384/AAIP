@@ -216,9 +216,10 @@ def _row_needs_tool_schemas(messages: list[dict[str, Any]]) -> bool:
 def _default_tool_schemas() -> list[dict[str, Any]]:
     global _TOOL_SCHEMAS_CACHE
     if _TOOL_SCHEMAS_CACHE is None:
-        from aaip.tools.contracts import get_read_only_tools
+        from aaip.tools.contracts import get_compact_tool_schemas
 
-        _TOOL_SCHEMAS_CACHE = get_read_only_tools(include_ask_user=False)
+        # Compact view: same names/enums/required, no 1289-token description dump (Cycle 44).
+        _TOOL_SCHEMAS_CACHE = get_compact_tool_schemas(include_ask_user=False)
     return _TOOL_SCHEMAS_CACHE
 
 
@@ -237,9 +238,9 @@ def render_training_texts(
     """
     import json as _json
 
-    from aaip.tools.contracts import get_read_only_tools
+    from aaip.tools.contracts import get_compact_tool_schemas
 
-    tool_schemas = get_read_only_tools(include_ask_user=False)
+    tool_schemas = get_compact_tool_schemas(include_ask_user=False)
     texts: list[str] = []
     stats = {"rows": len(rows), "rows_with_tool_calls": 0, "rows_rendered_with_tools": 0}
     for row in rows:
