@@ -652,6 +652,10 @@ def _needs_turn2_continuation(item: dict[str, Any], turn1_text: str) -> list[dic
 
 
 EVAL_MAX_NEW_TOKENS = 256
+# Turn-1 room for the routing bucket: <think> plan (~160 tok) + <tool_call> JSON (~60 tok).
+# Measured output = 64 tokens exactly in runs #3/#5 (a clipped generation), i.e. the model was
+# cut off mid-draft on 10/10 items before it could emit a tool call.
+EVAL_TURN1_ROUTING_TOKENS = 384
 # Bump whenever the GENERATION side of the evaluator changes (prompt shaping, decoding caps,
 # native tool schemas, stage prompts). The prediction cache is keyed on this, otherwise a run
 # silently resumes stale answers and reports the OLD model behavior as if it were new.
@@ -785,7 +789,13 @@ def _generate_via_openai_endpoint(
                     raw = json.loads(resp.read().decode("utf-8", errors="replace"))
             else:
                 raise
-        return (raw.get("choices") or [{}])[0].get("message") or {}
+        choice = (raw.get("choices") or [{}])[0]
+        msg = dict(choice.get("message") or {})
+        # Provenance for the "is this a model defect or a clipped generation?" question that
+        # cost us runs #3 and #5: llama-server reports `length` when max_tokens cut us off.
+        msg["_finish_reason"] = choice.get("finish_reason")
+        msg["_completion_tokens"] = ((raw.get("usage") or {}).get("completion_tokens"))
+        return msg
 
     preds: dict[str, dict[str, Any]] = {}
     # Crash-safe resume: every scored prompt is appended immediately, so an interrupted
@@ -807,13 +817,20 @@ def _generate_via_openai_endpoint(
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": _eval_prompt(it)},
         ]
-        # Bounded Turn 1: a routing model only needs a few dozen tokens to emit its
-        # `<tool_call>`; reasoning models get ~288 tokens for a compact `<think>` draft.
-        turn1_cap = 64 if bucket == "multi_engine_and_bash" else EVAL_MAX_NEW_TOKENS
+        # Bounded Turn 1. This MUST fit a `<think>` draft + a `<tool_call>` block: the trained
+        # curriculum starts every tool turn with a Persian plan ("ابتدا ... را جستجو می‌کنم"),
+        # so a 64-token cap truncated the model inside `<think>` before the call was ever
+        # emitted. Every routing item then scored "no_tool_call_emitted" - a defect of the
+        # harness, not of the model (runs #3/#5 measured 0% that way).
+        turn1_cap = EVAL_TURN1_ROUTING_TOKENS if bucket == "multi_engine_and_bash" else EVAL_MAX_NEW_TOKENS
         msg1 = _call_chat(msgs, max_tokens=turn1_cap)
         out1 = msg1.get("content") or ""
         native_calls = _normalize_native_tool_calls(msg1.get("tool_calls"))
+        # The routing bucket is the one we grade on tool emission, so its Turn-1 text calls
+        # must be harvested too (they used to be dropped for this bucket by design).
         t1_calls = _needs_turn2_continuation(it, out1) or list(native_calls)
+        if bucket == "multi_engine_and_bash" and not t1_calls:
+            t1_calls = _extract_tool_calls(out1)
         visible1 = _strip_think_and_tools(out1)
         open_think = out1.count("<think>") > out1.count("</think>")
 
@@ -839,9 +856,15 @@ def _generate_via_openai_endpoint(
                 "output": out2,
                 "turn1_output": out1,
                 "tool_calls": t1_calls or None,
+                "finish_reason": msg1.get("_finish_reason"),
+                "completion_tokens": msg1.get("_completion_tokens"),
             }
         else:
-            preds[it["id"]] = {"output": out1, "turn1_output": out1, "tool_calls": native_calls or None}
+            preds[it["id"]] = {
+                "output": out1,
+                "turn1_output": out1,
+                "tool_calls": t1_calls or native_calls or None,
+            }
 
         collapsed_text, was_collapsed = collapse_repeat_tail(str(preds[it["id"]].get("output") or ""))
         if was_collapsed:
@@ -852,6 +875,13 @@ def _generate_via_openai_endpoint(
         if cache_file:
             with cache_file.open("a", encoding="utf-8") as fh:
                 fh.write(json.dumps({**preds[it["id"]], "id": it["id"]}, ensure_ascii=False) + "\n")
+        pred = preds[it["id"]]
+        if pred.get("finish_reason") in ("length", "max_tokens"):
+            print(
+                f"[AAIP-GOLDEN] ⚠️ {it['id']} hit the token cap ({pred.get('completion_tokens')} tok) "
+                "-> scoring a TRUNCATED generation",
+                flush=True,
+            )
         print(
             f"[AAIP-GOLDEN] {idx}/{len(todo)} {it['id']} [{bucket}] {time.time() - t_item:.1f}s",
             flush=True,

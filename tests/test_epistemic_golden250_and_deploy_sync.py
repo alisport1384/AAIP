@@ -724,3 +724,22 @@ def test_cycle40_legacy_list_extra_special_tokens_is_normalized(tmp_path):
     assert fixed["additional_special_tokens"] == ["<|im_start|>", "<|im_end|>", "<|object_ref_start|>"]
     # idempotent: a second pass must not rewrite anything
     assert normalize_tokenizer_config(d)["changed"] is False
+
+
+def test_cycle41_routing_turn1_cap_fits_the_learned_curriculum():
+    """Run #5 measured tool_routing 0% while the model WAS trained on 149/149 rows.
+
+    Root cause: `golden_250_runner` capped Turn 1 at 64 tokens for the routing bucket, but in the
+    training curriculum the `<tool_call>` starts after a Persian plan whose length is
+    median 65 / p90 84 / max 85 tokens (measured with the real tokenizer on all 80 tool rows).
+    55% of the curriculum therefore can never emit a call under a 64-token cap.
+    """
+    from aaip.eval import golden_250_runner as g
+
+    assert g.EVAL_TURN1_ROUTING_TOKENS >= 256, "Turn-1 budget must clear the measured draft"
+    src = open("src/aaip/eval/golden_250_runner.py", encoding="utf-8").read()
+    assert "EVAL_TURN1_ROUTING_TOKENS if bucket ==" in src
+    # Turn-1 calls of the routing bucket must be harvested (they were dropped by design).
+    assert 'if bucket == "multi_engine_and_bash" and not t1_calls:' in src
+    # and truncation must be visible in the run log, not disguised as a model failure
+    assert "_finish_reason" in src and "hit the token cap" in src
