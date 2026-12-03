@@ -153,12 +153,17 @@ def count_tool_rows(data_dir: Path) -> int:
 # --------------------------------------------------------------------------------------
 # stages
 # --------------------------------------------------------------------------------------
+# 19,704 s of Phase-6 training in run #10 / 1062 optimiser steps (measured, 4 vCPU).
+_SECONDS_PER_OPT_STEP = 18.5
+
+
 def assert_training_budget(data_dir: Path) -> None:
     """Fail in 2 seconds if the recipe cannot finish inside the job's wall clock.
 
-    Measured on the hosted 4-vCPU runner: 0.5 s per (row x epoch) at ~2000 tokens/row, i.e. the
-    531-row x 2-epoch recipe of runs #10/#11 needed 5h29m and run #11 was cancelled at the
-    350-minute cap. Guards the shape of the schedule, not a threshold we would ever lower.
+    Measured on the hosted 4-vCPU runner (run #10 log): train_runtime 19704 s for 531 rows x
+    2 epochs x 4-way grad-accum = 1062 optimiser steps, i.e. ~18.5 s per optimiser step. Run #11
+    was cancelled at the 350-minute cap with the same recipe. Guards the shape of the schedule,
+    not a threshold we would ever lower.
     """
     train = data_dir / "core_sft_train.jsonl"
     if not train.exists():
@@ -170,12 +175,13 @@ def assert_training_budget(data_dir: Path) -> None:
     max_steps = int(tr.get("max_steps") or -1)
     accum = int(tr.get("gradient_accumulation_steps") or 1)
     if max_steps > 0:
-        samples = max_steps * accum
-        est_min = samples * 0.5 / 60.0        # 0.5 s per sample on 4 vCPU
-        schedule = f"max_steps={max_steps} (~{samples} samples)"
+        steps = max_steps
+        est_min = steps * _SECONDS_PER_OPT_STEP / 60.0
+        schedule = f"max_steps={max_steps} (optimiser steps)"
     else:
-        est_min = rows * epochs * 0.5 / 60.0
-        schedule = f"{epochs} epochs over {rows} rows"
+        steps = int(rows * epochs / accum) + 1
+        est_min = steps * _SECONDS_PER_OPT_STEP / 60.0
+        schedule = f"{epochs} epochs over {rows} rows (~{steps} steps)"
     log(f"⏱️ training budget: {schedule} -> est {est_min:.0f} min on 4 vCPU")
     if est_min > 240:
         raise SystemExit(

@@ -926,3 +926,16 @@ def test_cycle49_training_recipe_fits_inside_the_actions_wall_clock():
     src = open("scripts/aaip_cpu_full_pipeline.py", encoding="utf-8").read()
     assert "assert_training_budget" in src, "the pipeline must refuse an over-budget recipe"
     assert '"--epistemic-repeat", "1"' in src, "row duplication doubles the CPU bill for free"
+
+
+def test_cycle50_draft_repeat_detection_keeps_the_real_tool_call():
+    """Run #12: 6/10 routing items emitted a real call, then the `</think>` nudge made Qwen2.5
+    repeat its whole draft; the repeat carried no call, so the earlier real call was scored away.
+    """
+    from aaip.eval.golden_250_runner import _is_draft_repeat
+
+    draft = "<think>\nبرای پاسخ دقیق و مستند از ابزار bash، ابتدا محاسبه را انجام می‌دهم.\n</think>"
+    repeated = draft + draft + draft           # what llama-server actually returned in run #12
+    assert _is_draft_repeat(draft, repeated), "an echoed draft must be detected"
+    assert not _is_draft_repeat(draft, "دترمینان برابر ۱۰ است و ماتریس معکوس‌پذیر است.")
+    assert not _is_draft_repeat("", repeated)

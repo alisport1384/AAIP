@@ -206,6 +206,19 @@ def collapse_repeat_tail(text: str) -> tuple[str, bool]:
     return head.rstrip(), head.rstrip() != src.rstrip()
 
 
+def _is_draft_repeat(turn1: str, turn2: str) -> bool:
+    """True when a continuation just echoed the draft instead of continuing it.
+
+    Qwen2.5 answers a bare `</think>` nudge by re-emitting its draft from the start; measured in
+    run #12: turn 2 was 3-4x the length of turn 1 and began with the same `<think>` text.
+    """
+    a = (turn1 or "").strip()
+    b = (turn2 or "").strip()
+    if not a or not b:
+        return False
+    return b.startswith(a[:40]) or a[:40] in b
+
+
 def _has_repetition_loop(text: str) -> bool:
     """Detect real generation collapse (repeated phrase/char runs), not Persian bullet lists."""
     if _REPEAT_LOOP_RE.search(text or ""):
@@ -876,6 +889,17 @@ def _generate_via_openai_endpoint(
                 ]
             )
             out2 = msg2.get("content") or ""
+            # Run #12 measured the trap: an unclosed `<think>` draft gets "closed" by sending a
+            # bare `</think>`, and Qwen2.5 then REPEATS its whole draft instead of answering, so
+            # the native tool_calls of msg2 are lost and 6/10 items scored no_tool_call_emitted.
+            # Harvest the continuation's own calls, and if the draft was merely repeated (no new
+            # call), keep the completed Turn-1 text - the call was real and it was emitted.
+            cont_calls = _normalize_native_tool_calls(msg2.get("tool_calls")) or _extract_tool_calls(out2)
+            if cont_calls:
+                t1_calls = cont_calls
+            elif not t1_calls and _is_draft_repeat(out1, out2):
+                out2 = out1
+                t1_calls = _extract_tool_calls(out1)
             finish_reason = msg2.get("_finish_reason")
             preds[it["id"]] = {
                 "output": out2,
