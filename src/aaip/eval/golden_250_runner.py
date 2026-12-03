@@ -679,7 +679,7 @@ EVAL_TURN1_ROUTING_TOKENS = 384
 # Bump whenever the GENERATION side of the evaluator changes (prompt shaping, decoding caps,
 # native tool schemas, stage prompts). The prediction cache is keyed on this, otherwise a run
 # silently resumes stale answers and reports the OLD model behavior as if it were new.
-EVAL_CACHE_VERSION = "r6-2026-11-30"
+EVAL_CACHE_VERSION = "r7-2026-12-03"
 
 
 def _cache_signature(
@@ -913,6 +913,10 @@ def _generate_via_openai_endpoint(
                 "output": out1,
                 "turn1_output": out1,
                 "tool_calls": t1_calls or native_calls or None,
+                # Provenance: without this, "no_tool_call_emitted" cannot be told apart from
+                # "the 384-token cap cut the draft before the call" (diagnosis cost: 3 runs).
+                "finish_reason": msg1.get("_finish_reason"),
+                "completion_tokens": msg1.get("_completion_tokens"),
             }
 
         collapsed_text, was_collapsed = collapse_repeat_tail(str(preds[it["id"]].get("output") or ""))
@@ -965,6 +969,14 @@ def main() -> None:
         help="Comma-separated bucket allow-list (fast diagnostics, e.g. multi_engine_and_bash).",
     )
     parser.add_argument(
+        "--ids",
+        default="",
+        help=(
+            "Comma-separated Golden-250 ids for a fail-fast smoke probe "
+            "(e.g. g250-mb-01,g250-mb-07). Overrides --buckets."
+        ),
+    )
+    parser.add_argument(
         "--no-cache",
         action="store_true",
         help="Ignore any cached predictions and regenerate every prompt (use after model changes).",
@@ -982,7 +994,14 @@ def main() -> None:
     args = parser.parse_args()
 
     all_items = load_golden_eval_250(args.golden_path)
-    if getattr(args, "buckets", ""):
+    if getattr(args, "ids", ""):
+        wanted_ids = [i.strip() for i in args.ids.split(",") if i.strip()]
+        by_id = {str(it.get("id")): it for it in all_items}
+        missing = [i for i in wanted_ids if i not in by_id]
+        if missing:
+            raise SystemExit(f"--ids {missing} not found in the Golden-250 lock.")
+        all_items = [by_id[i] for i in wanted_ids]
+    elif getattr(args, "buckets", ""):
         wanted = {b.strip() for b in args.buckets.split(",") if b.strip()}
         all_items = [it for it in all_items if str(it.get("bucket")) in wanted]
         if not all_items:

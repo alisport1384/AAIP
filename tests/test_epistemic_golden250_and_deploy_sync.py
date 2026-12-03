@@ -939,3 +939,33 @@ def test_cycle50_draft_repeat_detection_keeps_the_real_tool_call():
     assert _is_draft_repeat(draft, repeated), "an echoed draft must be detected"
     assert not _is_draft_repeat(draft, "دترمینان برابر ۱۰ است و ماتریس معکوس‌پذیر است.")
     assert not _is_draft_repeat("", repeated)
+
+
+def test_cycle51_synthetic_routing_covers_question_shaped_prompts():
+    """Run #12 regression: all 3 routing misses were QUESTION prompts ("... چیست؟").
+
+    Every synthetic demo used to be an imperative ("... را جستجو کن"), so the model learned
+    "imperative -> call" and answered questions from memory (70% plateau across runs #10/#12
+    with a full epoch each). Coverage, not compute, was the missing 30%.
+    """
+    from aaip.data.epistemic_dataset_builder import build_synthetic_tool_routing_rows
+
+    rows = build_synthetic_tool_routing_rows(copies_per_item=4)
+    questions = [r for r in rows if "؟" in r["messages"][1]["content"]]
+    assert len(questions) >= 40, f"only {len(questions)} question-shaped routing demos"
+    # and the call must be emitted with the served `<tool_call>\n{json}\n</tool_call>` layout
+    for r in rows[:20]:
+        body = r["messages"][2]["content"]
+        assert body.startswith("<tool_call>\n") and body.endswith("\n</tool_call>")
+    # every engine group + bash must appear in the question shapes too
+    assert any('"engine_group": "arxiv"' in r["messages"][2]["content"] for r in questions)
+    assert any('"name": "bash"' in r["messages"][2]["content"] for r in questions)
+
+
+def test_cycle51_gate_ids_probe_and_phase7_optional():
+    src = open("src/aaip/eval/golden_250_runner.py", encoding="utf-8").read()
+    assert '"--ids"' in src, "the fail-fast probe needs an id selector"
+    wf = open(".github/workflows/aaip_cpu_retrain.yml", encoding="utf-8").read()
+    assert "Routing smoke test (fail fast" in wf
+    # The 70-minute critic adapter is not part of the tool_routing acceptance criterion
+    assert wf.count("default: true") >= 1

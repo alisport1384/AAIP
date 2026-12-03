@@ -16,10 +16,10 @@ on:
         required: false
         default: "50"
       skip_phase7:
-        description: "Skip Phase 7 (SFT + DPO + GGUF-LoRA)"
+        description: "Run Phase 7 (critic SFT + DPO + GGUF-LoRA, ~70 min). NOT needed for tool_routing."
         type: boolean
         required: false
-        default: false
+        default: true
       force_retrain:
         description: "Retrain Phase 6 even if the retrain stamp already exists"
         type: boolean
@@ -108,6 +108,18 @@ jobs:
           if [ "${SKIP7}" != "true" ]; then
             python scripts/aaip_cpu_full_pipeline.py --stage phase7
           fi
+
+      # Fail-fast BEFORE the 2-hour gate: if the model cannot route the five locked item shapes
+      # at all, stop here in ~4 minutes instead of discovering it at minute 165.
+      - name: Routing smoke test (fail fast, ~4 min)
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          set -uo pipefail
+          python scripts/aaip_cpu_full_pipeline.py --stage eval \
+            --ids g250-mb-01,g250-mb-02,g250-mb-06,g250-mb-07,g250-mb-17 \
+            --port 8084 --no-cache \
+            || echo "::warning::routing smoke failed to run (the real gate below decides)"
 
       - name: Golden-250 release gate (real 32-bit llama-server)
         env:

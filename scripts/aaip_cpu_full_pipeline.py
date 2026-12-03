@@ -472,7 +472,8 @@ def _gguf_identity(path: Path) -> str:
 
 
 def stage_eval(p: dict[str, Path], *, limit: int, buckets: str, port: int, stage: str,
-               use_lora: bool, model_override: Path | None = None) -> None:
+               use_lora: bool, model_override: Path | None = None, ids: str = "",
+               no_cache: bool = False, enforce_gate: bool = True) -> None:
     log(f"\n=== [5/6] Golden-250 eval ({stage}, limit={limit}, lora={use_lora}) ===")
     q4 = Path(model_override) if model_override else p["gguf"] / "aaip-epistemic-core-0.5b-Q4_K_M.gguf"
     lora = p["gguf"] / "AAIP-Adversarial-DoRA-r8-f16.gguf"
@@ -531,7 +532,7 @@ def stage_eval(p: dict[str, Path], *, limit: int, buckets: str, port: int, stage
         if report.exists():
             gate_ok = bool(rep.get("approved_for_release"))
             log(f"🚦 release gate: {'PASS' if gate_ok else 'BLOCKED'}")
-            if not gate_ok and not os.environ.get("AAIP_ALLOW_GATE_FAILURE"):
+            if enforce_gate and not gate_ok and not os.environ.get("AAIP_ALLOW_GATE_FAILURE"):
                 raise SystemExit(
                     "❌ release gate blocked: the trained model did not clear tool_routing. "
                     "Refusing to report success."
@@ -580,6 +581,8 @@ def main() -> None:
     ap.add_argument("--force-retrain", action="store_true", help="Retrain Phase 6 even if stamped.")
     ap.add_argument("--limit", type=int, default=50, help="Golden-250 cap (250 = full certification).")
     ap.add_argument("--buckets", default="", help="e.g. multi_engine_and_bash for a 50s routing probe.")
+    ap.add_argument("--ids", default="", help="Comma-separated Golden-250 ids for a fail-fast smoke probe.")
+    ap.add_argument("--no-cache", action="store_true", help="Ignore cached predictions (fresh sampling).")
     ap.add_argument("--port", type=int, default=8081)
     ap.add_argument("--eval-stage", default="phase6_core", choices=["phase6_core", "phase7_adversarial"])
     ap.add_argument(

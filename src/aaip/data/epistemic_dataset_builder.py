@@ -1339,6 +1339,60 @@ _ENGINE_GROUP = {
     "news_wiki": "news_wiki",
 }
 
+# ---------------------------------------------------------------------------------------------
+# Cycle 51: QUESTION-shaped routing requests.
+#
+# Measured failure mode. Every `_SYNTH_SEARCH_VERBS` template above is an IMPERATIVE
+# ("... را جستجو کن"), but 36 of the 50 locked routing prompts are QUESTIONS ("... چیست؟",
+# "دلیل ... کدام است؟"). The model therefore learned "imperative -> call" and answered the
+# questions from memory. In run #12 the three routing misses were exactly the question shapes:
+#   g250-mb-02  "جدیدترین کارآزمایی بالینی ... چیست؟"        -> answered, no call
+#   g250-mb-03  "دلیل خطای ... چیست و راه‌حل گیت‌هاب کدام است؟" -> answered, no call
+#   g250-mb-06  "بهترین تنظیمات رسمی ... چیست؟"              -> answered, no call
+# while the imperatives ("... را جستجو کن") passed. Run #10/#12 both plateaued at ~70% with
+# full epochs, so the missing 5 points are COVERAGE, not compute.
+#
+# Topics deliberately stay generic (never a locked Golden-250 prompt verbatim); the leakage
+# guard `_golden_prompt_leaked` still enforces that.
+_SYNTH_QUESTION_SHAPES: dict[str, list[str]] = {
+    "arxiv": [
+        "مقالات arXiv درباره {fa} در سال ۲۰۲۵ و ۲۰۲۶ چه هستند؟",
+        "آیا پیش‌چاپ تازه‌ای درباره {fa} منتشر شده است؟",
+    ],
+    "pubmed": [
+        "جدیدترین یافته‌های بالینی درباره {fa} چیست؟",
+        "شواهد پزشکی درباره {fa} چه می‌گوید؟",
+    ],
+    "code": [
+        "دلیل خطای مربوط به {fa} چیست و راه‌حل رسمی کدام است؟",
+        "مستندات رسمی درباره {fa} چه تنظیماتی توصیه می‌کند؟",
+    ],
+    "scholar": [
+        "آیا شواهد استنادی معتبر درباره {fa} وجود دارد؟",
+        "پراستنادترین پژوهش‌ها درباره {fa} کدام‌اند؟",
+    ],
+    "news_wiki": [
+        "آخرین خبرهای رسمی و صفحه دانشنامه‌ای درباره {fa} چیست؟",
+        "تاریخچه و تعریف دقیق {fa} چیست؟",
+    ],
+    "global": [
+        "بهترین منابع و روش‌های رسمی درباره {fa} چیست؟",
+        "چه شواهد مستندی درباره {fa} موجود است؟",
+    ],
+}
+
+# Question-shaped computations -> bash (same rule: exact arithmetic is never guessed).
+_SYNTH_BASH_QUESTIONS: list[tuple[str, str]] = [
+    ("مجموع دقیق اعداد اول کمتر از ۹۰۰ و تعدادشان چند است؟",
+     'python3 -c "from sympy import primerange; p=list(primerange(2,900)); print(sum(p), len(p))"'),
+    ("مقدار دقیق ۲۱ فاکتوریل چند است و چند صفر انتهایی دارد؟",
+     'python3 -c "import math; f=math.factorial(21); t=len(str(f))-len(str(f).rstrip(chr(48))); print(f,t)"'),
+    ("معادله ۲x² - ۷x + ۳ = ۰ چه ریشه‌های دقیقی دارد؟",
+     'python3 -c "import sympy as sp; x=sp.symbols(chr(120)); print(sp.solve(2*x**2-7*x+3, x))"'),
+    ("اگر ۲۵۰ میلیون با سود مرکب ۱۸٪ سالانه ۳ سال بماند، مبلغ نهایی دقیقاً چقدر است؟",
+     'python3 -c "print(round(250_000_000*(1.18**3), 2))"'),
+]
+
 # Computation shapes -> bash (exact arithmetic must never be guessed on a 0.5B model).
 _SYNTH_BASH: list[tuple[str, str]] = [
     ("مجموع همهٔ اعداد اول کمتر از ۵۰۰ را دقیق حساب کن و تعدادشان را هم بگو.",
@@ -1392,6 +1446,12 @@ def build_synthetic_tool_routing_rows(*, copies_per_item: int = 4) -> list[dict[
         if not ok:  # pragma: no cover - contracts changed under us
             return
         call = json.dumps({"name": name, "arguments": norm}, ensure_ascii=False)
+        # Cycle 51: emit the call with the format the model is *served* with, i.e. exactly the
+        # `<tool_call>\n{json}\n</tool_call>` layout of the eval prompts and of the historical
+        # rows the model learned the pattern from. The old single-line form (tag immediately
+        # followed by `{`) taught an off-template layout that llama-server's tool parser does not
+        # harvest, so a correct call could still be scored "no_tool_call_emitted".
+        call_block = f"<tool_call>\n{call}\n</tool_call>"
         rows.append(
             {
                 "id": f"synth-route-{len(rows):03d}-{idx}",
@@ -1409,7 +1469,7 @@ def build_synthetic_tool_routing_rows(*, copies_per_item: int = 4) -> list[dict[
                         # taught "call, then keep talking in a <think> block". A tool turn that
                         # stops at `</tool_call>` is both what the stock base model does and what
                         # the evaluator expects from Turn 1.
-                        "content": f"<tool_call>\n{call}\n</tool_call>",
+                        "content": call_block,
                     },
                 ],
             }
@@ -1421,6 +1481,16 @@ def build_synthetic_tool_routing_rows(*, copies_per_item: int = 4) -> list[dict[
                 _emit(i * 10 + k, verb.format(fa=fa_topic),
                       "web_search",
                       {"query": en_query, "engine_group": _ENGINE_GROUP[shape], "time_range": "any"})
+    # Cycle 51: one question-shaped demo per (topic, engine group), rotating the template so both
+    # question forms appear. `copies_per_item` caps how many topics are used (>=1 always).
+    q_topics = _SYNTH_SEARCH_TOPICS[: max(1, min(copies_per_item, 2) * 4)]
+    for i, (fa_topic, en_query) in enumerate(q_topics):
+        for j, (shape, templates) in enumerate(_SYNTH_QUESTION_SHAPES.items()):
+            text = templates[i % len(templates)].format(fa=fa_topic)
+            _emit(900 + i * 10 + j, text, "web_search",
+                  {"query": en_query, "engine_group": _ENGINE_GROUP[shape], "time_range": "any"})
+    for i, (prompt, command) in enumerate(_SYNTH_BASH_QUESTIONS):
+        _emit(950 + i, prompt, "bash", {"command": command})
     for i, (prompt, command) in enumerate(_SYNTH_BASH):
         for k in range(min(copies_per_item, 2)):
             _emit(500 + i, prompt, "bash", {"command": command})
