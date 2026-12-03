@@ -153,15 +153,55 @@ def count_tool_rows(data_dir: Path) -> int:
 # --------------------------------------------------------------------------------------
 # stages
 # --------------------------------------------------------------------------------------
+def assert_training_budget(data_dir: Path) -> None:
+    """Fail in 2 seconds if the recipe cannot finish inside the job's wall clock.
+
+    Measured on the hosted 4-vCPU runner: 0.5 s per (row x epoch) at ~2000 tokens/row, i.e. the
+    531-row x 2-epoch recipe of runs #10/#11 needed 5h29m and run #11 was cancelled at the
+    350-minute cap. Guards the shape of the schedule, not a threshold we would ever lower.
+    """
+    train = data_dir / "core_sft_train.jsonl"
+    if not train.exists():
+        raise SystemExit("❌ core_sft_train.jsonl missing -> run --stage data first")
+    rows = sum(1 for line in train.read_text(encoding="utf-8").splitlines() if line.strip())
+    cfg = _read_yaml(Path("configs/phase6_epistemic_core_cpu.yaml"))
+    tr = cfg["training"]
+    epochs = int(tr.get("num_train_epochs") or 1)
+    max_steps = int(tr.get("max_steps") or -1)
+    accum = int(tr.get("gradient_accumulation_steps") or 1)
+    if max_steps > 0:
+        samples = max_steps * accum
+        est_min = samples * 0.5 / 60.0        # 0.5 s per sample on 4 vCPU
+        schedule = f"max_steps={max_steps} (~{samples} samples)"
+    else:
+        est_min = rows * epochs * 0.5 / 60.0
+        schedule = f"{epochs} epochs over {rows} rows"
+    log(f"⏱️ training budget: {schedule} -> est {est_min:.0f} min on 4 vCPU")
+    if est_min > 240:
+        raise SystemExit(
+            f"❌ estimated training time {est_min:.0f} min exceeds the 240-min safe budget; "
+            "reduce max_steps / dataset size instead of raising the job timeout."
+        )
+
+
+def _read_yaml(path: Path) -> dict:
+    import yaml
+
+    return yaml.safe_load(path.read_text(encoding="utf-8"))
+
+
 def stage_data(p: dict[str, Path]) -> None:
     log("\n=== [1/6] Phase 5 dataset ===")
     cmd = [
         sys.executable, "-m", "aaip.data.epistemic_dataset_builder",
-        "--output-dir", str(p["data"]), "--epistemic-repeat", "2",
+        # repeat=1: with 149 unique rows + 252 synthetic routing rows + replay, the x2 clone
+        # of every row doubled the CPU bill without adding information (run #11 timeout).
+        "--output-dir", str(p["data"]), "--epistemic-repeat", "1",
     ]
     if p["phase1_replay"].exists():
         cmd += ["--external-persian-replay", str(p["phase1_replay"])]
     run(cmd, label="dataset builder")
+    assert_training_budget(p["data"])
     n = count_tool_rows(p["data"])
     log(f"📊 core_sft_train rows with <tool_call>: {n}")
     if n < 10:

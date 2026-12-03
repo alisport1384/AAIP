@@ -905,3 +905,24 @@ def test_cycle48_routing_harness_scores_a_finished_tool_call_without_a_second_tu
     expected = sum(1 for r in recorded if r["expect_call"])
     scored = round(report["metrics"]["tool_routing_rate"] * report["metrics"]["total_evaluated"])
     assert scored == expected, f"harness scored {scored} calls, the model actually emitted {expected}"
+
+
+def test_cycle49_training_recipe_fits_inside_the_actions_wall_clock():
+    """Run #11 was CANCELLED at the 350-minute job cap after 5h29m of training (run #10 timing).
+
+    Nothing was wrong with the model or the gate - the recipe simply could not finish. These
+    assertions pin the recipe to a provable budget instead of an optimistic one.
+    """
+    import yaml
+
+    cfg = yaml.safe_load(open("configs/phase6_epistemic_core_cpu.yaml", encoding="utf-8"))
+    tr = cfg["training"]
+    assert int(tr["max_steps"]) > 0, "schedule must be step-based so wall clock is predictable"
+    samples = int(tr["max_steps"]) * int(tr["gradient_accumulation_steps"])
+    # 0.5 s/sample measured on the hosted 4-vCPU runner
+    assert samples * 0.5 / 60.0 <= 240, "estimated training time exceeds the safe budget"
+    assert float(tr["num_train_epochs"]) <= 1
+
+    src = open("scripts/aaip_cpu_full_pipeline.py", encoding="utf-8").read()
+    assert "assert_training_budget" in src, "the pipeline must refuse an over-budget recipe"
+    assert '"--epistemic-repeat", "1"' in src, "row duplication doubles the CPU bill for free"

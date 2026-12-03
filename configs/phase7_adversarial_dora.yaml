@@ -40,8 +40,8 @@ training:
   # cost >40 min. The critic persona is a *style/verbosity* shift, so 2 epochs + 6x more
   # gradient accumulation (same effective batch) is enough and finishes in ~8-12 min.
   # The GPU profile overrides these back to 3 / 8 via configs/phase7_adversarial_dora_t4.yaml.
-  num_train_epochs: 2
-  max_steps: -1
+  num_train_epochs: 1
+  max_steps: 24
   per_device_train_batch_size: 1
   per_device_eval_batch_size: 1
   gradient_accumulation_steps: 8
