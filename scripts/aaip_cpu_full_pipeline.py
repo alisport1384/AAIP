@@ -153,17 +153,27 @@ def count_tool_rows(data_dir: Path) -> int:
 # --------------------------------------------------------------------------------------
 # stages
 # --------------------------------------------------------------------------------------
-# 19,704 s of Phase-6 training in run #10 / 1062 optimiser steps (measured, 4 vCPU).
-_SECONDS_PER_OPT_STEP = 18.5
+# Measured cost of ONE OPTIMISER step (batch 1 x grad-accum 4) on the 4-vCPU hosted runner.
+# Cycle 52 counterexample: this constant used to be 18.5 s/step, i.e. the measured per-MICRO-
+# BATCH cost divided by the accumulation factor, so every budget estimate was 4x optimistic:
+#   run #10: 19,704 s / 266 steps = 74.1 s      run #13: 9,372 s / 128 steps = 73.2 s
+#   run #15: 335 min for 240 steps = 83.8 s (including eval passes)  -> run #15 was cancelled
+#            at the 350-min cap exactly because the estimate promised 106 min.
+# 78 s/step is deliberately the pessimistic middle of those three measurements.
+_SECONDS_PER_OPT_STEP = 78.0
+
+
+_TRAIN_BUDGET_MIN = 260
 
 
 def assert_training_budget(data_dir: Path) -> None:
     """Fail in 2 seconds if the recipe cannot finish inside the job's wall clock.
 
-    Measured on the hosted 4-vCPU runner (run #10 log): train_runtime 19704 s for 531 rows x
-    2 epochs x 4-way grad-accum = 1062 optimiser steps, i.e. ~18.5 s per optimiser step. Run #11
-    was cancelled at the 350-minute cap with the same recipe. Guards the shape of the schedule,
-    not a threshold we would ever lower.
+    Cycle 52: the schedule is now DERIVED, not hard-coded. Three runs measured ~74-84 s per
+    optimiser step on the 4-vCPU hosted runner, so `max_steps` is computed from the real row
+    count (2 epochs, bounded by `_TRAIN_BUDGET_MIN`) and written back into the config before
+    training starts. A hard-coded step count silently became wrong every time the dataset
+    changed - and one of those drifts (run #15) burned a 350-minute job.
     """
     train = data_dir / "core_sft_train.jsonl"
     if not train.exists():
@@ -172,22 +182,38 @@ def assert_training_budget(data_dir: Path) -> None:
     cfg = _read_yaml(Path("configs/phase6_epistemic_core_cpu.yaml"))
     tr = cfg["training"]
     epochs = int(tr.get("num_train_epochs") or 1)
-    max_steps = int(tr.get("max_steps") or -1)
     accum = int(tr.get("gradient_accumulation_steps") or 1)
-    if max_steps > 0:
-        steps = max_steps
-        est_min = steps * _SECONDS_PER_OPT_STEP / 60.0
-        schedule = f"max_steps={max_steps} (optimiser steps)"
-    else:
-        steps = int(rows * epochs / accum) + 1
-        est_min = steps * _SECONDS_PER_OPT_STEP / 60.0
-        schedule = f"{epochs} epochs over {rows} rows (~{steps} steps)"
-    log(f"⏱️ training budget: {schedule} -> est {est_min:.0f} min on 4 vCPU")
-    if est_min > 240:
-        raise SystemExit(
-            f"❌ estimated training time {est_min:.0f} min exceeds the 240-min safe budget; "
-            "reduce max_steps / dataset size instead of raising the job timeout."
+    wanted = int(rows * epochs / accum) + 1
+    cap = int(_TRAIN_BUDGET_MIN * 60 / _SECONDS_PER_OPT_STEP)
+    steps = max(1, min(wanted, cap))
+    est_min = steps * _SECONDS_PER_OPT_STEP / 60.0
+    schedule = f"{steps} optimiser steps ({epochs} epoch(s) of {rows} rows wanted {wanted})"
+    if steps < wanted:
+        log(
+            f"✂️ capped the schedule at {steps} steps to respect the {_TRAIN_BUDGET_MIN}-min "
+            f"training budget ({wanted} steps would need {wanted * _SECONDS_PER_OPT_STEP / 60:.0f} min)"
         )
+    _write_max_steps(steps)
+    log(f"⏱️ training budget: {schedule} -> est {est_min:.0f} min on 4 vCPU")
+    # Leave room for dataset build (~2 min), GGUF export (~5 min), the smoke probe and the
+    # full Golden-250 gate (~10-15 min) inside the job's 350-minute cap.
+    if est_min > _TRAIN_BUDGET_MIN:
+        raise SystemExit(
+            f"❌ estimated training time {est_min:.0f} min exceeds the {_TRAIN_BUDGET_MIN}-min "
+            "safe budget; reduce max_steps / dataset size instead of raising the job timeout."
+        )
+
+
+def _write_max_steps(steps: int) -> None:
+    """Persist the derived step count so train_sft actually uses exactly what we estimated."""
+    import re
+
+    path = Path("configs/phase6_epistemic_core_cpu.yaml")
+    text = path.read_text(encoding="utf-8")
+    new_text, n = re.subn(r"^(\s*)max_steps:\s*\d+\s*$", lambda m: f"{m.group(1)}max_steps: {steps}", text, flags=re.M)
+    if n:
+        path.write_text(new_text, encoding="utf-8")
+        log(f"🧾 max_steps written to the config: {steps}")
 
 
 def _read_yaml(path: Path) -> dict:

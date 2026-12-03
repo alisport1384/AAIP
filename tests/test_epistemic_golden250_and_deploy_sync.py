@@ -999,3 +999,40 @@ def test_cycle51_max_steps_actually_covers_the_dataset():
     assert samples >= 3 * n_synth, (
         f"{steps} steps x {accum} = {samples} samples cannot cover {n_synth} routing demos"
     )
+
+
+def test_cycle52_training_budget_constant_matches_measured_runner(tmp_path):
+    """Run #15 regression: 18.5 s/optimiser-step was really the per-MICRO-batch cost.
+
+    Measured: run #10 74.1 s/step, run #13 73.2 s/step, run #15 83.8 s/step. With the old
+    constant the estimator promised 106 min and the job was cancelled at 350 min.
+    """
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location(
+        "aaip_pipeline", Path("scripts/aaip_cpu_full_pipeline.py")
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    assert mod._SECONDS_PER_OPT_STEP >= 74.0, "budget constant must be per optimiser step"
+    assert mod._TRAIN_BUDGET_MIN + 60 < 350, "leave room for GGUF + eval inside the job cap"
+
+    # the schedule must be derived from the row count and clamped to the cap
+    data = tmp_path / "d"
+    data.mkdir()
+    (data / "core_sft_train.jsonl").write_text(
+        "\n".join(['{"messages": []}'] * 4000) + "\n", encoding="utf-8"
+    )
+    cfg_path = Path("configs/phase6_epistemic_core_cpu.yaml")
+    original = cfg_path.read_text(encoding="utf-8")
+    try:
+        mod.assert_training_budget(data)  # 4000 rows cannot fit -> must clamp, not explode
+        written = cfg_path.read_text(encoding="utf-8")
+        import re
+
+        steps = int(re.search(r"^\s*max_steps:\s*(\d+)", written, re.M).group(1))
+        assert steps <= int(mod._TRAIN_BUDGET_MIN * 60 / mod._SECONDS_PER_OPT_STEP)
+    finally:
+        cfg_path.write_text(original, encoding="utf-8")
