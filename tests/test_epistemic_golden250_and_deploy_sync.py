@@ -978,3 +978,24 @@ def test_cycle51_each_eval_writes_to_its_own_directory():
     assert "--out-name" in src and "if out_name:" in src
     wf = open(".github/workflows/aaip_cpu_retrain.yml", encoding="utf-8").read()
     assert "--out-name control" in wf and "--out-name smoke" in wf
+
+
+def test_cycle51_max_steps_actually_covers_the_dataset():
+    """Run #13 regression: `max_steps: 128` was "1 epoch" of 531 rows but 0.6 epochs of 688.
+
+    266 rows x 30 steps measured 70% -> 20% routing, i.e. under-training the routing demos is
+    worse than not touching the model at all. The step budget must cover the real dataset.
+    """
+    import yaml
+
+    from aaip.data.epistemic_dataset_builder import build_synthetic_tool_routing_rows
+
+    cfg = yaml.safe_load(open("configs/phase6_epistemic_core_cpu.yaml", encoding="utf-8"))
+    steps = int(cfg["training"]["max_steps"])
+    accum = int(cfg["training"]["gradient_accumulation_steps"])
+    # synthetic rows are the routing signal; every one of them must be seen at least 3x
+    n_synth = len(build_synthetic_tool_routing_rows(copies_per_item=4))
+    samples = steps * accum
+    assert samples >= 3 * n_synth, (
+        f"{steps} steps x {accum} = {samples} samples cannot cover {n_synth} routing demos"
+    )

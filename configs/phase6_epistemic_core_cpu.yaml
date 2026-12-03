@@ -46,11 +46,17 @@ training:
   output_dir: outputs/phase6-epistemic-core-cpu-lora
   precision_mode: cpu
   # Run #10 measured 2 epochs over 531 rows = 19,704 s (5h29m) of CPU time, and run #11 hit the
-  # 350-minute job cap with the same recipe. The schedule is therefore defined in STEPS (deterministic
-  # wall-clock) instead of epochs: 128 optimiser steps x 4 grad-accum x bs1 = 512 samples ~= 1 epoch
-  # over the 531-row mixed set, which is what the eval_loss curve plateaued at anyway.
+  # 350-minute job cap with the same recipe, so the schedule is defined in STEPS (deterministic
+  # wall-clock) instead of epochs.
+  #
+  # Cycle 51 correction (counterexample): after the dataset grew to 688 rows / 556,641 tokens,
+  # `max_steps: 128` stopped being "~1 epoch" and became 512 samples x ~810 tokens =
+  # ZERO POINT SIX epochs - and run #13 measured exactly that damage (70% -> 20% routing with
+  # 266 rows x 30 steps). The step count has to follow the data:
+  #   688 rows x ~2 epochs / (bs 1 x grad-accum 4) ~= 344 steps ~= 115 min at the run-#12
+  #   rate (~20 s/step on a 4-vCPU runner), which fits the 350-min cap together with GGUF + eval.
   num_train_epochs: 1
-  max_steps: 128
+  max_steps: 344
   per_device_train_batch_size: 1
   per_device_eval_batch_size: 1
   gradient_accumulation_steps: 4
