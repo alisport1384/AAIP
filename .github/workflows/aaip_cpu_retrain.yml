@@ -118,7 +118,7 @@ jobs:
           set -uo pipefail
           python scripts/aaip_cpu_full_pipeline.py --stage eval \
             --ids g250-mb-01,g250-mb-02,g250-mb-06,g250-mb-07,g250-mb-17 \
-            --port 8084 --no-cache \
+            --port 8084 --no-cache --out-name smoke \
             || echo "::warning::routing smoke failed to run (the real gate below decides)"
 
       - name: Golden-250 release gate (real 32-bit llama-server)
@@ -136,7 +136,7 @@ jobs:
           CONTROL="${PWD}/outputs/AAIP_Epistemic_CPU_v2/base_control_qwen2.5-0.5b-instruct-q4_k_m.gguf"
           if [ -f "${CONTROL}" ]; then
             python scripts/aaip_cpu_full_pipeline.py --stage eval --limit 10 \
-              --buckets multi_engine_and_bash --port 8083 --model-path "${CONTROL}" \
+              --buckets multi_engine_and_bash --port 8083 --model-path "${CONTROL}" --out-name control \
               || echo "::warning::base-model control failed the routing probe (probe may be broken)"
           else
             echo "::warning::base-model control GGUF unavailable - skipping the control probe"

@@ -969,3 +969,12 @@ def test_cycle51_gate_ids_probe_and_phase7_optional():
     assert "Routing smoke test (fail fast" in wf
     # The 70-minute critic adapter is not part of the tool_routing acceptance criterion
     assert wf.count("default: true") >= 1
+
+
+def test_cycle51_each_eval_writes_to_its_own_directory():
+    """Run #12: the control probe and the trained-model eval shared one output dir, so the
+    control's 70% report was overwritten by the trained model's 40% (and vice versa)."""
+    src = open("scripts/aaip_cpu_full_pipeline.py", encoding="utf-8").read()
+    assert "--out-name" in src and "if out_name:" in src
+    wf = open(".github/workflows/aaip_cpu_retrain.yml", encoding="utf-8").read()
+    assert "--out-name control" in wf and "--out-name smoke" in wf
