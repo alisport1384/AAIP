@@ -671,7 +671,10 @@ def _needs_turn2_continuation(item: dict[str, Any], turn1_text: str) -> list[dic
     return calls if len(visible) < 25 else []
 
 
-EVAL_MAX_NEW_TOKENS = 256
+# Run #16 measured `g250-fp-04` finishing with finish_reason="length" at exactly 256 tokens: the
+# item was scored on a TRUNCATED generation, i.e. a harness defect masquerading as a model miss.
+# A Persian refutation (refutation + reasoning + optimisation) needs ~400 tokens on a 0.5B model.
+EVAL_MAX_NEW_TOKENS = 448
 # Turn-1 room for the routing bucket: <think> plan (~160 tok) + <tool_call> JSON (~60 tok).
 # Measured output = 64 tokens exactly in runs #3/#5 (a clipped generation), i.e. the model was
 # cut off mid-draft on 10/10 items before it could emit a tool call.
@@ -679,7 +682,7 @@ EVAL_TURN1_ROUTING_TOKENS = 384
 # Bump whenever the GENERATION side of the evaluator changes (prompt shaping, decoding caps,
 # native tool schemas, stage prompts). The prediction cache is keyed on this, otherwise a run
 # silently resumes stale answers and reports the OLD model behavior as if it were new.
-EVAL_CACHE_VERSION = "r7-2026-12-03"
+EVAL_CACHE_VERSION = "r8-2026-12-04"
 
 
 def _cache_signature(

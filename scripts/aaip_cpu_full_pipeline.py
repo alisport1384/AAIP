@@ -183,11 +183,18 @@ def assert_training_budget(data_dir: Path) -> None:
     tr = cfg["training"]
     epochs = int(tr.get("num_train_epochs") or 1)
     accum = int(tr.get("gradient_accumulation_steps") or 1)
-    wanted = int(rows * epochs / accum) + 1
+    target_epochs = 1.5
+    # ~1.5 epochs is the measured sweet spot: run #16 reached tool_routing 100% with 72 steps
+    # (~1.7 epochs of 344 rows) while run #13's 2-epoch/266-row diet regressed to 20%. More
+    # epochs on a 0.5B model costs wall-clock that the 350-min job cap does not have.
+    epochs = min(epochs, 2)
+    wanted = int(rows * min(epochs, target_epochs) / accum) + 1
     cap = int(_TRAIN_BUDGET_MIN * 60 / _SECONDS_PER_OPT_STEP)
     steps = max(1, min(wanted, cap))
     est_min = steps * _SECONDS_PER_OPT_STEP / 60.0
-    schedule = f"{steps} optimiser steps ({epochs} epoch(s) of {rows} rows wanted {wanted})"
+    schedule = (
+        f"{steps} optimiser steps (~{target_epochs} epochs of {rows} rows wanted {wanted} steps)"
+    )
     if steps < wanted:
         log(
             f"✂️ capped the schedule at {steps} steps to respect the {_TRAIN_BUDGET_MIN}-min "

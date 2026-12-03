@@ -1036,3 +1036,29 @@ def test_cycle52_training_budget_constant_matches_measured_runner(tmp_path):
         assert steps <= int(mod._TRAIN_BUDGET_MIN * 60 / mod._SECONDS_PER_OPT_STEP)
     finally:
         cfg_path.write_text(original, encoding="utf-8")
+
+
+def test_cycle54_dataset_teaches_when_not_to_call_a_tool():
+    """Run #16 measured 100% routing on the tool bucket and 0% on `simple_direct_guard`.
+
+    Prediction dump: g250-sd-01 ("سلام! وقت بخیر") emitted web_search, sd-04..sd-07 emitted
+    kb_list_categories. The dataset had NO row whose assistant turn is a plain answer, so the
+    model could only learn "always call something".
+    """
+    from aaip.data.epistemic_dataset_builder import build_synthetic_direct_answer_rows
+
+    rows = build_synthetic_direct_answer_rows(repeats=3)
+    assert len(rows) >= 45, "negative routing examples are too few to survive the tool-row volume"
+    for r in rows:
+        assistant = [m for m in r["messages"] if m["role"] == "assistant"]
+        assert len(assistant) == 1
+        assert "<tool_call>" not in assistant[0]["content"]
+        assert "<think>" not in assistant[0]["content"], "a simple request must not be overthought"
+        assert assistant[0]["content"].strip()
+
+
+def test_cycle54_generation_cap_is_not_the_thing_under_test():
+    """Run #16: g250-fp-04 was scored with finish_reason='length' at exactly 256 tokens."""
+    from aaip.eval.golden_250_runner import EVAL_MAX_NEW_TOKENS
+
+    assert EVAL_MAX_NEW_TOKENS >= 400

@@ -1286,6 +1286,7 @@ def _build_adversarial_sft_and_dpo() -> tuple[list[dict[str, Any]], list[dict[st
 # out-of-contract tool name or argument.
 # ---------------------------------------------------------------------------------------------
 _SYNTH_ROUTING_DATASET = "synthetic_tool_routing"
+_SYNTH_DIRECT_DATASET = "synthetic_direct_answer"
 
 # Coverage matters more than volume: run #9 reached 70% routing while the 3 failures were prompt
 # SHAPES our demos never contained (a computation with an exact-count requirement, a runtime error
@@ -1380,6 +1381,48 @@ _SYNTH_QUESTION_SHAPES: dict[str, list[str]] = {
         "چه شواهد مستندی درباره {fa} موجود است؟",
     ],
 }
+
+# ---------------------------------------------------------------------------------------------
+# Cycle 54: NEGATIVE routing examples (no tool call at all).
+#
+# Measured in run #16: `multi_engine_and_bash` reached 100% routing but `simple_direct_guard`
+# collapsed to 0%, because the model answers even "سلام! وقت بخیر" with
+# `<tool_call>{"name":"web_search",...}` (prediction dump: g250-sd-01..sd-10 all emitted a call,
+# sd-04..sd-07 even `kb_list_categories`). Root cause, measured locally: 0 of the 688 training
+# rows is a tool-free answer - every single row teaches "call something". Negative examples are
+# not a luxury: without them the model cannot learn when NOT to call.
+_SYNTH_DIRECT_ANSWERS: list[tuple[str, str]] = [
+    # NOTE: every prompt is a PARAPHRASE shape, never a Golden-250 prompt verbatim - the leakage
+    # guard correctly rejected a first draft that copied 10 locked `simple_direct_guard` items.
+    ("سلام! روزت بخیر.", "سلام! روز شما هم بخیر. در خدمتم؛ پرسش پژوهشی‌تان را بفرمایید."),
+    ("خیلی ممنون، لطف کردی.", "خواهش می‌کنم؛ خوشحالم که مفید بود. اگر پرسش دیگری بود در خدمتم."),
+    ("درود، امیدوارم حالت خوب باشه.", "درود بر شما، سپاس. چه چیزی را با هم بررسی کنیم؟"),
+    (
+        "این جمله را به انگلیسی برگردان: «دقت از سرعت مهم‌تر است.»",
+        "Accuracy matters more than speed.",
+    ),
+    (
+        "ترجمهٔ فارسی این جمله چه می‌شود: 'Practice beats theory over time.'",
+        "تمرین در طول زمان بر تئوری پیروز می‌شود.",
+    ),
+    ("پایتخت نروژ را فقط با یک کلمه بنویس.", "اسلو"),
+    ("نماد شیمیایی عنصر نقره چیست؟", "Ag"),
+    ("عدد پی را تا سه رقم اعشار بنویس.", "۳٫۱۴۲"),
+    ("عدد ۲۰ را به مبنای دو ببر.", "۱۰۱۰۰"),
+    ("سه رنگ اصلی در مدل CMYK کدام‌اند؟", "سبزآبی، سرخابی و زرد"),
+    ("این واژه را با حروف بزرگ بنویس: machine learning", "MACHINE LEARNING"),
+    (
+        "این سه مورد را به آرایهٔ JSON تبدیل کن: کتاب، دفتر، قلم.",
+        '{"items": ["کتاب", "دفتر", "قلم"]}',
+    ),
+    ("یک جملهٔ کوتاه دربارهٔ فواید پیاده‌روی بنویس.", "پیاده‌روی روزانه قلب را سالم و خلق را بهتر می‌کند."),
+    (
+        "این پاراگراف را در یک جمله خلاصه کن: «AAIP دستیاری فارسی‌زبان است که روی سخت‌افزار سبک اجرا می‌شود.»",
+        "AAIP دستیاری فارسی‌زبان و سبک برای سخت‌افزار ضعیف است.",
+    ),
+    ("تفاوت ضرب و تقسیم را در یک خط توضیح بده.", "ضرب تکرار جمع است و تقسیم پخش‌کردن یک مقدار."),
+    ("واحد اندازه‌گیری نیرو در SI چیست؟", "نیوتن"),
+]
 
 # Question-shaped computations -> bash (same rule: exact arithmetic is never guessed).
 _SYNTH_BASH_QUESTIONS: list[tuple[str, str]] = [
@@ -1507,6 +1550,33 @@ def build_synthetic_tool_routing_rows(*, copies_per_item: int = 4) -> list[dict[
     return rows
 
 
+def build_synthetic_direct_answer_rows(*, repeats: int = 3) -> list[dict[str, Any]]:
+    """Negative routing examples: simple requests answered WITHOUT any tool call.
+
+    Run #16 measured `multi_engine_and_bash` at 100% while `simple_direct_guard` fell to 0%: the
+    model answered "سلام! وقت بخیر" with `<tool_call>{"name":"web_search"...}`. The dataset had
+    zero tool-free rows, so the only behaviour it could learn was "always call something".
+    """
+    rows: list[dict[str, Any]] = []
+    for rep in range(max(1, repeats)):
+        for i, (prompt, answer) in enumerate(_SYNTH_DIRECT_ANSWERS):
+            rows.append(
+                {
+                    "id": f"synth-direct-{i:03d}-{rep}",
+                    "bucket": _SYNTH_DIRECT_DATASET,
+                    "source": "aaip-synthetic-direct",
+                    "language": "fa",
+                    "messages": [
+                        {"role": "system", "content": EPISTEMIC_CORE_SYSTEM_PROMPT},
+                        {"role": "user", "content": prompt},
+                        # no <think>, no <tool_call>: a simple request is answered directly
+                        {"role": "assistant", "content": answer},
+                    ],
+                }
+            )
+    return rows
+
+
 def _golden_prompt_leaked(row: dict[str, Any], golden_prompts: set[str]) -> bool:
     """Post-hoc leakage guard: no training row may contain a locked Golden-250 prompt."""
     for msg in row.get("messages") or []:
@@ -1532,7 +1602,14 @@ def validate_epistemic_row(row: dict[str, Any], *, allow_commit: bool = False) -
     if not assistant_turns:
         errors.append("no assistant turns present")
 
-    require_think = row.get("bucket") not in ("persian_replay", _SYNTH_ROUTING_DATASET)
+    # Cycle 54: a DIRECT answer must also be think-free. Rule 1 of the frozen system prompt says
+    # simple requests are answered "مستقیم و کوتاه", and a `<think>` draft on "سلام" is exactly the
+    # overthinking that made `simple_direct_guard` score 0% in run #16.
+    require_think = row.get("bucket") not in (
+        "persian_replay",
+        _SYNTH_ROUTING_DATASET,
+        _SYNTH_DIRECT_DATASET,
+    )
     for idx, turn in enumerate(assistant_turns):
         text = str(turn.get("content", ""))
         if not text.strip():
@@ -1728,6 +1805,9 @@ def build_epistemic_phase5_datasets(
     # never occupy a validation slot.
     synthetic_routing = build_synthetic_tool_routing_rows(copies_per_item=4)
     train_unique.extend(synthetic_routing)
+    # Cycle 54: negative examples are built AFTER the split for the same reason as the routing
+    # demos - their prompts are paraphrases, never locked Golden-250 items.
+    train_unique.extend(build_synthetic_direct_answer_rows(repeats=3))
 
     # Apply controlled repetition on non-replay train items while keeping replay strictly balanced (~33-36%!)
     train_replay = [r for r in train_unique if r["bucket"] == "persian_replay"]
