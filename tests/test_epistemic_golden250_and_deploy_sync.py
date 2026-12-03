@@ -981,10 +981,10 @@ def test_cycle51_each_eval_writes_to_its_own_directory():
 
 
 def test_cycle51_max_steps_actually_covers_the_dataset():
-    """Run #13 regression: `max_steps: 128` was "1 epoch" of 531 rows but 0.6 epochs of 688.
+    """Run #13 regression, measured: 531 rows -> 70% routing, 266 rows -> 20%, same 128 steps.
 
-    266 rows x 30 steps measured 70% -> 20% routing, i.e. under-training the routing demos is
-    worse than not touching the model at all. The step budget must cover the real dataset.
+    The regressor was data volume (a halved dataset), so the step budget must be derived from the
+    dataset and every routing demo must be seen several times, not from a hard-coded constant.
     """
     import yaml
 
