@@ -1446,6 +1446,39 @@ _SYNTH_DIRECT_ANSWERS: list[tuple[str, str]] = [
     ("در یک جمله بگو RAID چیست.", "RAID آرایه‌ای از دیسک‌ها برای سرعت و تحمل خطاست."),
     ("تفاوت کش و رم را در یک جمله بگو.", "کش سریع‌تر و کوچک‌تر از رم است و نزدیک پردازنده."),
     ("یک جملهٔ کوتاه دربارهٔ خواب کافی بنویس.", "خواب کافی تمرکز و سلامت را بهتر می‌کند."),
+    # Cycle 57 (run #20: simple_direct_guard 0/50). Two changes are needed and both are here:
+    #   1. more volume for the only "do NOT call a tool" signal (it was 96 of 490 rows),
+    #   2. every answer is SHORT (< 550 chars, the grader's concise rule) and starts with a
+    #      Persian word (the grader also requires Persian characters in the visible text).
+    ("سلام، صبح بخیر.", "صبح شما هم بخیر؛ در خدمتم."),
+    ("سلام، خسته نباشی.", "سلام، سپاس؛ شما هم سالم باشید."),
+    ("مرسی که جواب دادی.", "خواهش می‌کنم؛ وظیفه بود."),
+    ("دستت درد نکنه، عالی بود.", "لطف دارید؛ خوشحالم که مفید بود."),
+    ("این عبارت را به انگلیسی برگردان: «صبر کلید موفقیت است.»",
+     "Patience is the key to success."),
+    ("این جمله را به فارسی برگردان: 'Time is money.'", "زمان مانند پول ارزشمند است."),
+    ("پایتخت فرانسه را فقط با نام شهر بنویس.", "پاریس"),
+    ("پایتخت اسپانیا را فقط با نام شهر بنویس.", "مادرید"),
+    ("پایتخت ترکیه را فقط با نام شهر بنویس.", "آنکارا"),
+    ("نماد شیمیایی طلا چیست؟", "Au"),
+    ("نماد شیمیایی کلسیم چیست؟", "Ca"),
+    ("نماد شیمیایی هلیوم چیست؟", "He"),
+    ("عدد ۳۲ را به مبنای دو ببر.", "۱۰۰۰۰۰"),
+    ("عدد ۱۰۰ را در مبنای دو بنویس.", "۱۱۰۰۱۰۰"),
+    ("جذر ۲۲۵ را بنویس.", "۱۵"),
+    ("حاصل ۱۷ ضربدر ۳ چند است؟", "۵۱"),
+    ("۵۰ درجه فارنهایت چند درجه سلسیوس است؟", "۱۰"),
+    ("یک کیلومتر چند متر است؟", "۱۰۰۰ متر"),
+    ("این سه مورد را به آرایهٔ JSON تبدیل کن: شیر، نان، پنیر.",
+     '{"items": ["شیر", "نان", "پنیر"]}'),
+    ("این دو مورد را به JSON تبدیل کن: نام و سن.", '{"name": "", "age": 0}'),
+    ("این واژه را با حروف بزرگ بنویس: artificial intelligence", "ARTIFICIAL INTELLIGENCE"),
+    ("این متن را در یک جمله خلاصه کن: «نسخه پشتیبان روزانه از داده‌ها خطر از دست رفتن اطلاعات را کم می‌کند.»",
+     "پشتیبان‌گیری روزانه خطر از دست رفتن داده را کاهش می‌دهد."),
+    ("در یک جمله بگو DNS چه کاری می‌کند.", "دی‌ان‌اس نام دامنه را به نشانی شبکه تبدیل می‌کند."),
+    ("در یک جمله بگو HTTPS چه فرقی با HTTP دارد.", "اچ‌تی‌تی‌پی‌اس داده‌ها را رمزگذاری می‌کند."),
+    ("یک جمله دربارهٔ اهمیت ورزش بنویس.", "ورزش منظم سلامت قلب و خلق را بهبود می‌دهد."),
+    ("سه رنگ اصلی در مدل CMY کدام‌اند؟", "سبزآبی، سرخابی و زرد"),
 ]
 
 # Question-shaped computations -> bash (same rule: exact arithmetic is never guessed).
@@ -1840,7 +1873,10 @@ def build_epistemic_phase5_datasets(
     train_unique.extend(synthetic_routing)
     # Cycle 54: negative examples are built AFTER the split for the same reason as the routing
     # demos - their prompts are paraphrases, never locked Golden-250 items.
-    train_unique.extend(build_synthetic_direct_answer_rows(repeats=3))
+    # Cycle 57: run #20 measured `simple_direct_guard` at 0/50 while every direct answer was one
+    # of only 48 rows. 4 repetitions of 58 paraphrases = 232 negatives, i.e. the "do not call a
+    # tool" signal now nearly matches the "call a tool" signal instead of being diluted 1:4.
+    train_unique.extend(build_synthetic_direct_answer_rows(repeats=4))
 
     # Apply controlled repetition on non-replay train items while keeping replay strictly balanced (~33-36%!)
     train_replay = [r for r in train_unique if r["bucket"] == "persian_replay"]

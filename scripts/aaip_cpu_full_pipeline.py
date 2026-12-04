@@ -163,7 +163,9 @@ def count_tool_rows(data_dir: Path) -> int:
 # Cycle 55 re-measured on a 417-row dataset whose tool rows carry the ~330-token compact schema
 # block: 8,332 s / 105 steps = 79.4 s/step, and every row is now >= 850 tokens. 90 s/step keeps
 # the estimate honest instead of optimistic.
-_SECONDS_PER_OPT_STEP = 90.0
+# Cycle 57: run #20 measured 10,722 s / 110 steps = 97.4 s/step on a 490-row 50/50 mix, so the
+# constant moves to 98 and the row count (not the step count) decides the wall clock.
+_SECONDS_PER_OPT_STEP = 98.0
 
 
 # Cycle 55: 173 steps x 90 s = 260 min left no room for the smoke probe + the 50-prompt gate
@@ -313,6 +315,11 @@ def stage_train(p: dict[str, Path], *, force: bool) -> None:
         old.unlink()
         log(f"🗑️ removed stale GGUF: {old.name}")
 
+    # Cycle 57: `--resume-from-checkpoint auto` silently continued a run trained with a DIFFERENT
+    # dataset/schema since the output dir is renamed only on a fresh --force-retrain. A stale
+    # checkpoint is worse than no checkpoint: it skips the new rows. Only resume when the caller
+    # explicitly asked for it.
+    resume_arg = "auto" if os.environ.get("AAIP_RESUME") else "none"
     base = p["phase1_base"] if (p["phase1_base"] / "config.json").exists() else "Qwen/Qwen2.5-0.5B-Instruct"
     log(f"🌱 base model: {base}")
     rc = run([
@@ -323,7 +330,7 @@ def stage_train(p: dict[str, Path], *, force: bool) -> None:
         "--base-model", str(base),
         "--output-dir", str(p["core_lora"]),
         "--precision", "cpu",
-        "--resume-from-checkpoint", "auto",
+        "--resume-from-checkpoint", resume_arg,
     ], label="Phase 6 SFT (train_sft)", check=False)
     # Promote BEFORE any exit: if the trainer died (lost runner, OOM, timeout) the checkpointed
     # weights are still worth merging, and a partial adapter beats starting from zero.

@@ -59,7 +59,7 @@ training:
   # Budget check: 344 steps x ~14.5 s (measured in run #13: 9,372 s / 641 steps) > 83 min, well
   # inside the 240-min guard in `assert_training_budget` and the 350-min job cap.
   num_train_epochs: 1
-  max_steps: 110
+  max_steps: 101
   per_device_train_batch_size: 1
   per_device_eval_batch_size: 1
   gradient_accumulation_steps: 4

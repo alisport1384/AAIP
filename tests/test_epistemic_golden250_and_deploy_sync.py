@@ -424,7 +424,13 @@ def test_cycle32_probe_signals_and_auto_retrain_notebook() -> None:
     from aaip.training.train_sft import _row_needs_tool_schemas
 
     assert _row_needs_tool_schemas([{"role": "tool", "content": "<tool_response>ok</tool_response>"}])
-    assert not _row_needs_tool_schemas([{"role": "assistant", "content": "سلام"}])
+    # Cycle 57: a plain Q/A row MUST also be rendered with the schemas, because serving always
+    # sends them. Run #20's `simple_direct_guard` (0/50) was exactly this train/serve mismatch:
+    # the model only ever saw "no tools in prompt" paired with "answer without a call".
+    assert _row_needs_tool_schemas(
+        [{"role": "system", "content": "s"}, {"role": "assistant", "content": "سلام"}]
+    )
+    assert not _row_needs_tool_schemas([])
 
 
 def test_cycle33_stamp_cache_tag_buckets_and_lora_single_apply() -> None:
@@ -1125,3 +1131,29 @@ def test_cycle56_heartbeat_callback_checkpoints_and_is_version_safe(tmp_path):
     assert model.calls == 3, "weights must be snapshotted every `every` steps"
     assert (tmp_path / ".adapter_checkpoint" / "STEP").read_text() == "6"
     assert (tmp_path / ".adapter_checkpoint" / "adapter_model.safetensors").exists()
+
+
+def test_cycle57_negative_rows_are_trained_with_schemas_like_serving():
+    """Run #20 regression: `simple_direct_guard` 0/50 with `overthought_or_unsolicited_tool`.
+
+    The 96 negative rows were tokenised WITHOUT `tools=` while the evaluator ALWAYS sends the 5
+    compact schemas, so the model learned "tools present -> call one". Every row must be
+    rendered the way it is served.
+    """
+    from aaip.training.train_sft import _row_needs_tool_schemas
+
+    negative = [
+        {"role": "system", "content": "sys"},
+        {"role": "user", "content": "سلام! وقت بخیر."},
+        {"role": "assistant", "content": "سلام، در خدمتم."},
+    ]
+    assert _row_needs_tool_schemas(negative) is True
+    assert _row_needs_tool_schemas([]) is False
+
+
+def test_cycle57_turn1_cap_fits_a_plan_then_a_call():
+    from aaip.eval.golden_250_runner import EVAL_MAX_NEW_TOKENS, EVAL_TURN1_ROUTING_TOKENS
+
+    # run #20 cut g250-mb-08 at exactly 384 tokens while plan-first targets are trained
+    assert EVAL_TURN1_ROUTING_TOKENS >= 640
+    assert EVAL_TURN1_ROUTING_TOKENS > EVAL_MAX_NEW_TOKENS

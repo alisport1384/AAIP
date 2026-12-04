@@ -678,7 +678,11 @@ EVAL_MAX_NEW_TOKENS = 448
 # Turn-1 room for the routing bucket: <think> plan (~160 tok) + <tool_call> JSON (~60 tok).
 # Measured output = 64 tokens exactly in runs #3/#5 (a clipped generation), i.e. the model was
 # cut off mid-draft on 10/10 items before it could emit a tool call.
-EVAL_TURN1_ROUTING_TOKENS = 384
+# Cycle 57: measured in run #20 - g250-mb-08 was cut at exactly 384 tokens while PLAN-mode
+# targets are trained, and every `simple_direct_guard` assertion turned into
+# `overthought_or_unsolicited_tool` because a 0.5B model writes a long draft before answering.
+# 640 tokens is 1.7x the old cap and still tiny next to the 4096 context.
+EVAL_TURN1_ROUTING_TOKENS = 640
 # Bump whenever the GENERATION side of the evaluator changes (prompt shaping, decoding caps,
 # native tool schemas, stage prompts). The prediction cache is keyed on this, otherwise a run
 # silently resumes stale answers and reports the OLD model behavior as if it were new.

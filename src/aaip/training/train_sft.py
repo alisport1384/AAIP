@@ -202,7 +202,25 @@ _TOOL_SCHEMAS_CACHE: list[dict[str, Any]] | None = None
 
 
 def _row_needs_tool_schemas(messages: list[dict[str, Any]]) -> bool:
-    """True when any assistant/tool turn references the AAIP tool protocol."""
+    """True when this row must be rendered WITH the frozen tool schemas.
+
+    Cycle 57 (run #20): the old rule was "some assistant/tool turn mentions the protocol",
+    which is false for every negative example. So the 96 `synthetic_direct_answer` rows were
+    trained WITHOUT `tools=` while the eval ALWAYS sends the 5 compact schemas - a train/serve
+    mismatch. The model therefore learned "a tool is available -> call it" and answered
+    "سلام! وقت بخیر" with `<tool_call>web_search</tool_call>` (`simple_direct_guard` 0/50).
+    Serving always advertises the tools, so every row must be tokenised that way.
+    """
+    if not messages:
+        return False
+    if any(m.get("tool_calls") for m in messages):
+        return True
+    roles = {str(m.get("role")) for m in messages}
+    if "tool" in roles:
+        return True
+    # a single-turn prompt/answer pair: at serving time the schemas are still in the prompt
+    if roles <= {"system", "user", "assistant"}:
+        return True
     for m in messages:
         role = str(m.get("role"))
         content = m.get("content")
@@ -459,7 +477,7 @@ def run_training(
         resume_arg = find_latest_checkpoint(resolved_out)
         if resume_arg:
             print(f"[AAIP] Auto-resuming from latest checkpoint: {resume_arg}")
-    elif resume_from_checkpoint:
+    elif resume_from_checkpoint and resume_from_checkpoint != "none":
         resume_arg = resume_from_checkpoint
 
     # Cycle 56: `Trainer.train(max_steps=...)` DOES NOT EXIST (transformers 4.46 raises
