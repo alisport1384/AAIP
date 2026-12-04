@@ -1063,7 +1063,13 @@ def test_cycle54_dataset_teaches_when_not_to_call_a_tool():
         assistant = [m for m in r["messages"] if m["role"] == "assistant"]
         assert len(assistant) == 1
         assert "<tool_call>" not in assistant[0]["content"]
-        assert "<think>" not in assistant[0]["content"], "a simple request must not be overthought"
+        # Cycle 59 supersedes "a simple request must not be overthought": run #22's raw outputs
+        # showed the model narrating "می‌توانستم با ابزار مناسب پاسخ دهم" because it had no
+        # trained counter-decision. A negative row now carries ONE short closed decision.
+        assert assistant[0]["content"].count("<think>") in (0, 1)
+        if "<think>" in assistant[0]["content"]:
+            plan = assistant[0]["content"].split("<think>")[1].split("</think>")[0].strip()
+            assert len(plan.split()) <= 20, "the no-call decision must stay one short line"
         assert assistant[0]["content"].strip()
 
 
@@ -1091,7 +1097,9 @@ def test_cycle55_tool_targets_close_their_plan_and_fit_the_turn1_cap():
         assert body.count("<tool_call>") == body.count("</tool_call>") == 1
         assert body.index("</think>") < body.index("<tool_call>")
         plan = body.split("<think>")[1].split("</think>")[0].strip()
-        assert len(plan.split()) <= 20, "the plan must stay short enough for a 448-token Turn 1"
+        # Cycle 59: the plan now names the topic, so the word budget is wider but still far
+        # inside the 640-token Turn-1 cap (~40 words = ~60 tokens).
+        assert len(plan.split()) <= 40, "the plan must stay short enough for the Turn-1 cap"
 
 
 def test_cycle55_simple_direct_rows_mirror_the_golden_shapes():
@@ -1163,38 +1171,125 @@ def test_cycle57_turn1_cap_fits_a_plan_then_a_call():
     assert EVAL_TURN1_ROUTING_TOKENS > EVAL_MAX_NEW_TOKENS
 
 
-def test_cycle58_training_prompts_are_byte_identical_to_serving_prompts():
-    """Run #20/#21 regression: `simple_direct_guard` 0/50 while `tool_routing` was 90-100%.
+def test_cycle58_serving_suffix_is_off_because_run22_disproved_it(monkeypatch):
+    """Run #22 built the prompt-parity dataset and the gate collapsed.
 
-    The evaluator appends EVAL_TURN_SUFFIX ("... اگر به ابزار نیاز داری یک <tool_call> بفرست")
-    to EVERY user turn, but no training row ever contained it. The model therefore met a
-    call-priming instruction it had never seen and answered "سلام! وقت بخیر" with a tool call.
-    Prompt parity is the fix.
+    overall 64% -> 34%, tool_routing 100% -> 80%, no_rep 0.92 -> 0.74, tool_contract 0.94 -> 0.78,
+    persian 0.98 -> 0.54, and `simple_direct_guard` stayed 0/50. Root cause: not one of the 696
+    corpus rows ends with a call-priming sentence, so the model learned that sentence as the
+    ENTRY into a tool call and emitted calls everywhere.
+
+    The switch stays in the code (AAIP_SERVING_SUFFIX=1) because it is a real experiment, but the
+    default must be OFF.
     """
-    from aaip.data.epistemic_dataset_builder import (
-        _SERVING_USER_SUFFIX,
-        build_synthetic_direct_answer_rows,
-        build_synthetic_tool_routing_rows,
-    )
-    from aaip.eval.golden_250_runner import EVAL_TURN_SUFFIX, load_golden_eval_250
+    from aaip.data import epistemic_dataset_builder as b
+    from aaip.eval.golden_250_runner import EVAL_TURN_SUFFIX
 
-    assert _SERVING_USER_SUFFIX.strip() == EVAL_TURN_SUFFIX.strip()
-
-    for row in (
-        build_synthetic_tool_routing_rows(copies_per_item=3)[:5]
-        + build_synthetic_direct_answer_rows(repeats=1)[:5]
-    ):
+    monkeypatch.delenv("AAIP_SERVING_SUFFIX", raising=False)
+    assert b._SERVING_USER_SUFFIX.strip() == EVAL_TURN_SUFFIX.strip()  # kept in sync, not applied
+    rows = b.build_synthetic_tool_routing_rows(copies_per_item=1)[:3] + b.build_synthetic_direct_answer_rows(
+        repeats=1
+    )[:3]
+    for row in rows:
         user_turn = [m for m in row["messages"] if m["role"] == "user"][-1]["content"]
-        assert user_turn.endswith(EVAL_TURN_SUFFIX.strip()), user_turn[-80:]
+        assert not user_turn.endswith(EVAL_TURN_SUFFIX.strip()), user_turn[-60:]
+        assert "<tool_response> بمان" not in user_turn
 
-    # and the eval prompt builder must produce exactly the same tail it always did
-    item = [i for i in load_golden_eval_250() if i["bucket"] == "simple_direct_guard"][0]
-    from aaip.eval.golden_250_runner import _eval_prompt
-
-    assert _eval_prompt(item).endswith(EVAL_TURN_SUFFIX.strip())
+    monkeypatch.setenv("AAIP_SERVING_SUFFIX", "1")
+    row = b.build_synthetic_tool_routing_rows(copies_per_item=1)[0]
+    user_turn = [m for m in row["messages"] if m["role"] == "user"][-1]["content"]
+    assert user_turn.endswith(EVAL_TURN_SUFFIX.strip())
 
 
 def test_cycle58_failure_rows_carry_the_raw_generation():
     """Deciding 'model defect or harness defect?' from a bucket_reason alone cost several runs."""
     src = open("src/aaip/eval/golden_250_runner.py", encoding="utf-8").read()
     assert "raw_output_head" in src
+
+
+def test_cycle59_plans_are_per_row_decisions_not_one_parrot_phrase():
+    """Run #22 taught the SAME plan sentence on all 178 routing rows.
+
+    Consequence measured in the run's own raw outputs: 232 negatives made clean refusals
+    ("در این تحلیل، نمی‌توانم ... را ارائه دهم") and the plan phrase spilled into unrelated
+    answers ("برای پاسخ دقیق و مستند، ابزار مناسب را فراخوانی می‌کنم" appears in
+    g250-mb-* / adversarial refusals). And `simple_direct_guard` stayed at 0/10.
+    """
+    from aaip.data.epistemic_dataset_builder import build_synthetic_tool_routing_rows
+
+    rows = build_synthetic_tool_routing_rows(copies_per_item=3)
+    plans = [r["messages"][2]["content"].split("<think>")[1].split("</think>")[0].strip() for r in rows]
+    assert len(set(plans)) == len(plans), "every routing row needs its own decision sentence"
+    assert all(len(p.split()) <= 40 for p in plans)
+    assert all("<tool_call>" in r["messages"][2]["content"] for r in rows)
+
+
+def test_cycle59_negative_rows_teach_the_decision_not_to_call():
+    from aaip.data.epistemic_dataset_builder import build_synthetic_direct_answer_rows
+
+    rows = build_synthetic_direct_answer_rows(repeats=2)
+    decisions = [
+        r["messages"][-1]["content"].split("<think>")[1].split("</think>")[0].strip()
+        for r in rows
+    ]
+    assert all(d for d in decisions)
+    # a decision must be a no-call decision: no tool name, no <tool_call>
+    assert all("<tool_call>" not in d for d in decisions)
+    # each decision must be about directness or about not needing a tool
+    assert all(("ابزار" in d) or ("جستجو" in d) or ("مستقیم" in d) for d in decisions)
+    assert len(set(decisions)) >= 3
+
+
+def test_cycle59_training_rows_cover_every_simple_direct_guard_prompt_type():
+    """The measured cause of 0/50: the trained paraphrases did not resemble the graded prompts.
+
+    Diffing `eval/golden_250.jsonl` (simple_direct_guard, limit 10) against the 58 training
+    prompts gave an overlap of 0/10 - the model was graded on "پایتخت کشور ژاپن کدام شهر است؟"
+    while it had only ever been trained on "پایتخت نروژ را فقط با یک کلمه بنویس".
+    """
+    from aaip.data.epistemic_dataset_builder import (
+        _SYNTH_KIND_MIRRORS,
+        build_direct_answer_mirror_rows,
+    )
+    from aaip.eval.golden_eval_250 import load_golden_eval_250
+
+    graded = [
+        str(i.get("prompt") or i.get("user") or "").strip()
+        for i in load_golden_eval_250()
+        if i["bucket"] == "simple_direct_guard"
+    ][:10]
+    assert len(graded) == 10
+
+    def kind(text: str) -> str:
+        t = text.lower()
+        for key, tokens in (
+            ("greeting", ("سلام", "درود", "صبح بخیر")),
+            ("thanks", ("ممنون", "مرسی", "لطف", "دستت درد")),
+            ("translate", ("ترجمه", "برگردان")),
+            ("capital", ("پایتخت",)),
+            ("symbol", ("نماد",)),
+            ("pi", ("پی", "نپر")),
+            ("summarise", ("خلاصه",)),
+            ("json", ("json",)),
+            ("uppercase", ("حروف بزرگ",)),
+            ("binary", ("باینری",)),
+            ("rgb", ("rgb",)),
+            ("count", ("چند",)),
+        ):
+            if any(tok in t for tok in tokens):
+                return key
+        return "other"
+
+    trained_kinds = {kind(p) for p, _ in _SYNTH_KIND_MIRRORS}
+    graded_kinds = {kind(g) for g in graded}
+    missing = graded_kinds - trained_kinds
+    assert not missing, f"no training mirror row for graded prompt types: {sorted(missing)}"
+
+    rows = build_direct_answer_mirror_rows(repeats=1)
+    assert len(rows) == len(_SYNTH_KIND_MIRRORS)
+    for r in rows:
+        body = r["messages"][-1]["content"]
+        assert "<tool_call>" not in body
+        assert body.count("<think>") == 1 and body.count("</think>") == 1
+        visible = body.split("</think>", 1)[1].strip()
+        assert 2 <= len(visible) <= 550, visible

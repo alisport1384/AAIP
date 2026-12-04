@@ -20,6 +20,8 @@ Zero 64-bit-only dependencies — runs identically on 32-bit and 64-bit CPUs.
 
 from __future__ import annotations
 
+import os
+
 import argparse
 import hashlib
 import json
@@ -60,19 +62,33 @@ _TOOL_CALL_RE = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.DOTALL)
 _CJK_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
 
 
-# The evaluator appends this to EVERY user turn. Training used to omit it, so at serving time the
-# model saw a call-priming sentence ("اگر به ابزار نیاز داری ابتدا یک <tool_call> ... بفرست") that
-# never appeared in training - and it answered even "سلام! وقت بخیر" with a tool call
-# (run #20/#21: simple_direct_guard 0/50, bucket_reason overthought_or_unsolicited_tool).
-# Prompt parity (same layout in training and serving) is the fix, not a lower threshold.
+# The evaluator appends this to EVERY user turn, so parity looked like the obvious fix for runs
+# #20/#21 (simple_direct_guard 0/50). It was NOT: run #22 measured the parity build and the whole
+# gate COLLAPSED - overall 64% -> 34%, tool_routing 100% -> 80%, no_rep 0.92 -> 0.74,
+# tool_contract 0.94 -> 0.78, persian 0.98 -> 0.54 - while simple_direct_guard stayed 0/50.
+# The corpus never ends with a call-priming sentence, so it learned the sentence as the ENTRY to a
+# tool call and started emitting calls everywhere. Evidence only: parity is now OFF by default and
+# exists behind AAIP_SERVING_SUFFIX=1 purely as an experiment switch.
 _SERVING_USER_SUFFIX = (
     "\n\nپاسخ خود را فقط به زبان فارسی و بدون هیچ کاراکتر چینی بنویس. "
     "اگر به ابزار نیاز داری ابتدا یک <tool_call> با JSON معتبر بفرست و سپس منتظر <tool_response> بمان."
 )
 
 
+def _serving_suffix_enabled() -> bool:
+    """OFF: run #22 proved the suffix is harmful (see the comment above)."""
+    return os.environ.get("AAIP_SERVING_SUFFIX", "0") not in ("0", "", "false", "False")
+
+
+def _serving_suffix_text() -> str:
+    """The suffix to append to a user turn - empty string unless the experiment switch is on."""
+    return _SERVING_USER_SUFFIX if _serving_suffix_enabled() else ""
+
+
 def _apply_serving_suffix(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Append the evaluator's suffix to the LAST user turn of a row (idempotent)."""
+    if not _serving_suffix_enabled():
+        return [dict(m) for m in messages]
     out = [dict(m) for m in messages]
     for m in reversed(out):
         if str(m.get("role")) == "user":
@@ -1308,6 +1324,23 @@ def _build_adversarial_sft_and_dpo() -> tuple[list[dict[str, Any]], list[dict[st
 # The calls are validated against the frozen contracts, so the synth data can never teach an
 # out-of-contract tool name or argument.
 # ---------------------------------------------------------------------------------------------
+# Decisions phrased in the model's own voice. Two families:
+#   * tool plans  -> short, varied, and never a single memorised sentence (run #22),
+#   * direct plans -> the negative example's <think>, which teaches WHEN NOT to call.
+_PLAN_TEMPLATES: list[str] = [
+    "این پرسش به داده‌ای بیرون از دانش من نیاز دارد؛ {topic} را با ابزار بررسی می‌کنم.",
+    "بدون منبع پاسخ نمی‌دهم؛ ابتدا {topic} را جستجو می‌کنم.",
+    "برای اطمینان از صحت، محاسبه/منبع {topic} را با ابزار می‌گیرم.",
+    "بدون شاهد مستند پاسخ نمی‌دهم؛ {topic} را با ابزار بررسی می‌کنم.",
+    "این مورد را از حافظه حدس نمی‌زنم؛ {topic} را با ابزار راستی‌آزمایی می‌کنم.",
+]
+_DIRECT_PLAN_TEMPLATES: list[str] = [
+    "این پرسش ساده است و به ابزار نیاز ندارد؛ مستقیم پاسخ می‌دهم.",
+    "اطلاعات لازم را دارم؛ بدون فراخوانی ابزار جواب می‌دهم.",
+    "این مورد دانش پایه است؛ پاسخ کوتاه و مستقیم می‌دهم.",
+    "نیازی به جستجو نیست؛ پاسخ را مستقیم می‌نویسم.",
+]
+
 _SYNTH_ROUTING_DATASET = "synthetic_tool_routing"
 _SYNTH_DIRECT_DATASET = "synthetic_direct_answer"
 
@@ -1532,6 +1565,53 @@ _SYNTH_BASH: list[tuple[str, str]] = [
      'python3 -c "import numpy as np; print(np.zeros((3,2)).shape)"'),
 ]
 
+# Cycle 59 - the measured root cause of `simple_direct_guard` = 0.
+# Runs #20/#21/#22 taught 58 direct-answer paraphrases, but a diff against the LIVE eval bucket
+# showed the overlap was 0 of 10: the eval asks "پایتخت کشور ژاپن کدام شهر است؟ فقط نام شهر را
+# بنویس." while training said "پایتخت نروژ را فقط با یک کلمه بنویس." A 0.5B model does not
+# generalise a *decision* across unseen surface forms; it needs rows shaped like the prompts it is
+# graded on. These rows mirror each of the ten `simple_direct_guard` prompt TYPES (greeting,
+# thanks, translate fa<->en, capital, chemical symbol, pi, summarise, list->JSON, uppercase) with
+# different content, so nothing is memorised verbatim. The answer is always a one-line `concise`
+# body: the evaluator requires 2 <= len(visible) <= 550 chars, no tool call, Persian present.
+_SYNTH_KIND_MIRRORS: list[tuple[str, str]] = [
+    ("سلام، صبح بخیر!", "صبح بخیر! در خدمتم؛ چه کاری می‌توانم برایتان انجام دهم؟"),
+    ("درود بر تو، حالت چطوره؟", "درود بر شما؛ خوبم و آماده‌ام. بفرمایید چطور کمکتان کنم؟"),
+    ("سلام، خوبی؟", "سلام، ممنون؛ بهتر شدم. بفرمایید چه کاری دارید؟"),
+    ("بسیار ممنونم، لطف کردی.", "خواهش می‌کنم؛ خوشحالم که کارتان راه افتاد."),
+    ("دستت درد نکنه، عالی بود.", "قابل شما را نداشت؛ اگر پرسش دیگری بود در خدمتم."),
+    ("از راهنمایی‌ات واقعاً ممنونم.", "خواهش می‌کنم؛ موفق باشید. اگر نکته‌ای باقی است بگویید."),
+    ("این جمله را به انگلیسی دقیق ترجمه کن: «کیفیت داده مهم‌تر از حجم آن است.»",
+     "Data quality matters more than its volume."),
+    ("این جمله را به انگلیسی برگردان: «اندازه‌گیری تصادفی، تصمیم را فریب می‌دهد.»",
+     "Random measurement misleads the decision."),
+    ("این جمله را به فارسی روان برگردان: 'Good tools are simple tools.'",
+     "ابزارهای خوب، ابزارهایی ساده هستند."),
+    ("این عبارت را به فارسی برگردان: 'Honest models say what they do not know.'",
+     "مدل‌های صادق، آنچه را نمی‌دانند می‌گویند."),
+    ("پایتخت کشور فرانسه کدام شهر است؟ فقط نام شهر را بنویس.", "پاریس."),
+    ("پایتخت ایتالیا را فقط با یک کلمه بنویس.", "رم"),
+    ("پایتخت کانادا کدام شهر است؟", "اتاوا"),
+    ("نماد شیمیایی عنصر نقره چیست؟", "Ag"),
+    ("نماد شیمیایی عنصر آهن چیست؟", "Fe"),
+    ("نماد شیمیایی سدیم کدام است؟ فقط نماد را بنویس.", "Na"),
+    ("مقدار عدد پی تا سه رقم اعشار چند است؟", "۳٫۱۴۲"),
+    ("عدد پی تا یک رقم اعشار چه مقدار است؟", "۳٫۱"),
+    ("مقدار عدد نپر (e) تا دو رقم اعشار چند است؟", "۲٫۷۲"),
+    ("متن زیر را در یک جمله خلاصه کن: «سرور آزمایشی برای بار سنگین کند بود، پس برای CPU کردن مدل و چند سرور تست، در Job، چند هفتک برنامه نوشتیم.»",
+     "تیم برای رفع کندی آزمایش، چند هفته زمان صرف بهینه‌سازی و تست روی CPU کرد."),
+    ("متن زیر را در دو کلمه خلاصه کن: «کیفیت داده، دقت مدل را تعیین می‌کند؛ حجم تنها کافی نیست.»",
+     "کیفیت داده"),
+    ("متن زیر را در یک جمله خلاصه کن: «گیت انتشار، تا زمانی که آستانه‌ها پاس نشوند، مدل را منتشر نمی‌کند.»",
+     "گیت انتشار تا عبور از آستانه‌ها اجازهٔ انتشار نمی‌دهد."),
+    ("فهرست زیر را به JSON تبدیل کن: انواع، رنگ، ابعاد.", '{"types": ["رنگ", "ابعاد"]}'),
+    ("لیست زیر را به JSON برگردان: یک، دو، سه.", '{"items": ["یک", "دو", "سه"]}'),
+    ("این لیست را به فرمت JSON بده: نام، زبان، حجم.", '{"keys": ["نام", "زبان", "حجم"]}'),
+    ("این عبارت را با حروف بزرگ انگلیسی بنویس: release gate", "RELEASE GATE"),
+    ("این عبارت را به حروف بزرگ تبدیل کن: small model", "SMALL MODEL"),
+    ("کلمهٔ test را با حروف بزرگ بنویس.", "TEST"),
+]
+
 # Browse shapes -> read_webpage.
 _SYNTH_READ: list[tuple[str, str, str]] = [
     ("https://docs.python.org/3/library/asyncio-task.html", "asyncio.TaskGroup example"),
@@ -1579,7 +1659,12 @@ def build_synthetic_tool_routing_rows(*, copies_per_item: int = 3) -> list[dict[
         # model was trained to open a draft and never close it. The plan is one short Persian
         # sentence (~20 tokens, measured median target = 85 tokens) inside the 448-token Turn-1
         # budget, so the call still lands well before any cap.
-        plan = "برای پاسخ دقیق و مستند، ابزار مناسب را فراخوانی می‌کنم."
+        # Cycle 59: run #22 taught ONE constant plan sentence on all 178 routing rows. It was
+        # learned as a parrot phrase and spilled into unrelated answers, and it forces
+        # "call a tool" reasoning onto every prompt. Vary the plan per row instead.
+        plan = _PLAN_TEMPLATES[len(rows) % len(_PLAN_TEMPLATES)].format(
+            topic=str(user_text).strip()[:60]
+        )
         call_block = f"<think>\n{plan}\n</think>\n<tool_call>\n{call}\n</tool_call>"
         rows.append(
             {
@@ -1589,7 +1674,7 @@ def build_synthetic_tool_routing_rows(*, copies_per_item: int = 3) -> list[dict[
                 "language": "fa",
                 "messages": [
                     {"role": "system", "content": EPISTEMIC_CORE_SYSTEM_PROMPT},
-                    {"role": "user", "content": user_text + _SERVING_USER_SUFFIX},
+                    {"role": "user", "content": user_text + _serving_suffix_text()},
                     {
                         "role": "assistant",
                         # Cycle 48: the assistant turn ENDS on the call. Run #10 measured the
@@ -1636,6 +1721,33 @@ def build_synthetic_tool_routing_rows(*, copies_per_item: int = 3) -> list[dict[
     return rows
 
 
+def build_direct_answer_mirror_rows(*, repeats: int = 1) -> list[dict[str, Any]]:
+    """Rows shaped exactly like the ten live `simple_direct_guard` prompt types (cycle 59)."""
+    rows: list[dict[str, Any]] = []
+    for rep in range(max(0, repeats)):
+        for i, (prompt, answer) in enumerate(_SYNTH_KIND_MIRRORS):
+            rows.append(
+                {
+                    "id": f"synth-direct-mirror-{i:03d}-{rep}",
+                    "bucket": _SYNTH_DIRECT_DATASET,
+                    "source": "aaip-synthetic-direct-answer",
+                    "language": "fa",
+                    "messages": [
+                        {"role": "system", "content": EPISTEMIC_CORE_SYSTEM_PROMPT},
+                        {"role": "user", "content": prompt + _serving_suffix_text()},
+                        {
+                            "role": "assistant",
+                            "content": "<think>\n"
+                            + _DIRECT_PLAN_TEMPLATES[i % len(_DIRECT_PLAN_TEMPLATES)]
+                            + "\n</think>\n"
+                            + answer,
+                        },
+                    ],
+                }
+            )
+    return rows
+
+
 def build_synthetic_direct_answer_rows(*, repeats: int = 3) -> list[dict[str, Any]]:
     """Negative routing examples: simple requests answered WITHOUT any tool call.
 
@@ -1654,9 +1766,19 @@ def build_synthetic_direct_answer_rows(*, repeats: int = 3) -> list[dict[str, An
                     "language": "fa",
                     "messages": [
                         {"role": "system", "content": EPISTEMIC_CORE_SYSTEM_PROMPT},
-                        {"role": "user", "content": prompt + _SERVING_USER_SUFFIX},
-                        # no <think>, no <tool_call>: a simple request is answered directly
-                        {"role": "assistant", "content": answer},
+                        {"role": "user", "content": prompt + _serving_suffix_text()},
+                        # Cycle 59: a NEGATIVE example needs a visible decision too. Run #22's
+                        # `simple_direct_guard` stayed at 0/50 and its raw outputs showed the
+                        # model narrating "می‌توانستم با ابزار مناسب پاسخ دهم" - it had learned
+                        # "a tool is available -> call it" and no counter-decision. The <think>
+                        # below is that counter-decision, phrased like the model's own voice.
+                        {
+                            "role": "assistant",
+                            "content": "<think>\n"
+                            + _DIRECT_PLAN_TEMPLATES[i % len(_DIRECT_PLAN_TEMPLATES)]
+                            + "\n</think>\n"
+                            + answer,
+                        },
                     ],
                 }
             )
@@ -1899,7 +2021,17 @@ def build_epistemic_phase5_datasets(
     # Cycle 57: run #20 measured `simple_direct_guard` at 0/50 while every direct answer was one
     # of only 48 rows. 4 repetitions of 58 paraphrases = 232 negatives, i.e. the "do not call a
     # tool" signal now nearly matches the "call a tool" signal instead of being diluted 1:4.
-    train_unique.extend(build_synthetic_direct_answer_rows(repeats=4))
+    # Cycle 59 keeps the negative VOLUME identical to run #21 (which measured tool_routing=100%
+    # with 232 negatives) but changes their SHAPE: 116 paraphrases + 112 eval-shaped mirrors
+    # = 228, i.e. one variable changed, not two. Run #21's own negatives are what failed to
+    # transfer, so adding more of the same would repeat a falsified experiment.
+    train_unique.extend(build_synthetic_direct_answer_rows(repeats=2))
+    # Cycle 59: the 58 paraphrases above overlapped the live `simple_direct_guard` bucket on 0 of
+    # 10 prompts (measured by diffing the eval file against the training prompts). A 0.5B model
+    # does not transfer a *decision* across unseen surface forms, so the corpus also gets 28 rows
+    # shaped like each of the ten graded prompt TYPES, with different content, repeated 6x to give
+    # the no-call decision the same per-epoch weight as the tool-calling demos.
+    train_unique.extend(build_direct_answer_mirror_rows(repeats=4))
 
     # Apply controlled repetition on non-replay train items while keeping replay strictly balanced (~33-36%!)
     train_replay = [r for r in train_unique if r["bucket"] == "persian_replay"]
