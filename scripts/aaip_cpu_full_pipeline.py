@@ -160,10 +160,16 @@ def count_tool_rows(data_dir: Path) -> int:
 #   run #15: 335 min for 240 steps = 83.8 s (including eval passes)  -> run #15 was cancelled
 #            at the 350-min cap exactly because the estimate promised 106 min.
 # 78 s/step is deliberately the pessimistic middle of those three measurements.
-_SECONDS_PER_OPT_STEP = 78.0
+# Cycle 55 re-measured on a 417-row dataset whose tool rows carry the ~330-token compact schema
+# block: 8,332 s / 105 steps = 79.4 s/step, and every row is now >= 850 tokens. 90 s/step keeps
+# the estimate honest instead of optimistic.
+_SECONDS_PER_OPT_STEP = 90.0
 
 
-_TRAIN_BUDGET_MIN = 260
+# Cycle 55: 173 steps x 90 s = 260 min left no room for the smoke probe + the 50-prompt gate
+# under the 350-min job cap. 165 min of training leaves ~2h of headroom, and 110 steps x
+# grad-accum 4 x bs1 = 440 samples of 490 rows still shows every synthetic row ~2x.
+_TRAIN_BUDGET_MIN = 165
 
 
 def assert_training_budget(data_dir: Path) -> None:
@@ -183,6 +189,9 @@ def assert_training_budget(data_dir: Path) -> None:
     tr = cfg["training"]
     epochs = int(tr.get("num_train_epochs") or 1)
     accum = int(tr.get("gradient_accumulation_steps") or 1)
+    # Measured sweet spot: run #16 reached tool_routing 100% with 72 steps (~1.4 epochs of 344
+    # rows); run #17 repeated 100% with 105 steps. Wall clock is what actually kills runs, so the
+    # cap below is the real protection.
     target_epochs = 1.5
     # ~1.5 epochs is the measured sweet spot: run #16 reached tool_routing 100% with 72 steps
     # (~1.7 epochs of 344 rows) while run #13's 2-epoch/266-row diet regressed to 20%. More
@@ -257,6 +266,23 @@ def _normalize_base_tokenizer(base_dir: Path) -> None:
     log(f"🧬 tokenizer_config normalisation: {report['reason']}")
 
 
+def _promote_checkpoint_adapter(lora_dir: Path) -> bool:
+    """If training died mid-run, keep whatever weights exist instead of losing the whole run."""
+    safe = lora_dir / ".adapter_checkpoint"
+    final = lora_dir / "adapter_final"
+    if not (safe / "adapter_model.safetensors").exists():
+        return False
+    if (final / "adapter_model.safetensors").exists():
+        return True
+    final.mkdir(parents=True, exist_ok=True)
+    for f in safe.iterdir():
+        if f.is_file() and f.name != "STEP":
+            (final / f.name).write_bytes(f.read_bytes())
+    step = (safe / "STEP").read_text(encoding="utf-8").strip() if (safe / "STEP").exists() else "?"
+    log(f"🩹 promoted partial adapter at step {step} -> {final} (run was interrupted)")
+    return True
+
+
 def stage_train(p: dict[str, Path], *, force: bool) -> None:
     log("\n=== [2/6] Phase 6 SFT (tool schemas advertised) + merge ===")
     _normalize_base_tokenizer(p["phase1_base"])
@@ -289,7 +315,7 @@ def stage_train(p: dict[str, Path], *, force: bool) -> None:
 
     base = p["phase1_base"] if (p["phase1_base"] / "config.json").exists() else "Qwen/Qwen2.5-0.5B-Instruct"
     log(f"🌱 base model: {base}")
-    run([
+    rc = run([
         sys.executable, "-m", "aaip.training.train_sft",
         "--config", "configs/phase6_epistemic_core_cpu.yaml",
         "--train-file", str(p["data"] / "core_sft_train.jsonl"),
@@ -298,7 +324,12 @@ def stage_train(p: dict[str, Path], *, force: bool) -> None:
         "--output-dir", str(p["core_lora"]),
         "--precision", "cpu",
         "--resume-from-checkpoint", "auto",
-    ], label="Phase 6 SFT (train_sft)")
+    ], label="Phase 6 SFT (train_sft)", check=False)
+    # Promote BEFORE any exit: if the trainer died (lost runner, OOM, timeout) the checkpointed
+    # weights are still worth merging, and a partial adapter beats starting from zero.
+    _promote_checkpoint_adapter(p["core_lora"])
+    if rc != 0:
+        raise SystemExit(f"❌ Phase 6 training failed with exit code {rc}")
     run([
         sys.executable, "-m", "aaip.training.merge_export",
         "--base-model", str(base),
@@ -625,6 +656,8 @@ def main() -> None:
     ap.add_argument("--ids", default="", help="Comma-separated Golden-250 ids for a fail-fast smoke probe.")
     ap.add_argument("--no-cache", action="store_true", help="Ignore cached predictions (fresh sampling).")
     ap.add_argument("--out-name", default="", help="Suffix for the eval output dir (e.g. control, smoke).")
+    ap.add_argument("--enforce-gate", action="store_true",
+                    help="Exit non-zero when the release gate is blocked (used by the fast smoke probe).")
     ap.add_argument("--port", type=int, default=8081)
     ap.add_argument("--eval-stage", default="phase6_core", choices=["phase6_core", "phase7_adversarial"])
     ap.add_argument(

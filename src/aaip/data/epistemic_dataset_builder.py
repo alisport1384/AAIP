@@ -1422,6 +1422,30 @@ _SYNTH_DIRECT_ANSWERS: list[tuple[str, str]] = [
     ),
     ("تفاوت ضرب و تقسیم را در یک خط توضیح بده.", "ضرب تکرار جمع است و تقسیم پخش‌کردن یک مقدار."),
     ("واحد اندازه‌گیری نیرو در SI چیست؟", "نیوتن"),
+    # Cycle 55: run #17 scored `simple_direct_guard` 0/10 with `has_persian: false` - the model
+    # emitted a tool call for "سلام! وقت بخیر". The negatives above were too few and too
+    # textbook, so these mirror the SHAPES of the golden simple bucket (greeting, thanks,
+    # one-line translation, "only write the city name", one-word symbolic answer, JSON list,
+    # one-line summary). All are paraphrases; the leakage guard still enforces that.
+    ("سلام، حالت چطوره؟", "سلام! خوبم، سپاس. شما چطورید؟ پرسش‌تان را بفرمایید."),
+    ("ممنون، کارت درست بود.", "خواهش می‌کنم؛ خوشحالم که درست بود."),
+    ("این جمله را روان به انگلیسی برگردان: «سادگی پیش‌نیاز اطمینان‌پذیری است.»",
+     "Simplicity is a prerequisite for reliability."),
+    ("این جمله را روان به فارسی برگردان: 'Measure twice, cut once.'",
+     "دو بار اندازه بگیر، یک بار ببر."),
+    ("پایتخت ایتالیا را فقط با نام شهر بنویس.", "رم"),
+    ("پایتخت کانادا را فقط با نام شهر بنویس.", "اتاوا"),
+    ("نماد شیمیایی آهن چیست؟", "Fe"),
+    ("نماد شیمیایی سدیم چیست؟", "Na"),
+    ("عدد ۴۵ را به مبنای دو ببر.", "۱۰۱۱۰۱"),
+    ("جذر ۱۴۴ را بنویس.", "۱۲"),
+    ("سه رنگ اصلی در مدل RGB کدام‌اند؟", "سرخ، سبز و آبی"),
+    ("این چهار مورد را به آرایهٔ JSON تبدیل کن: میز، صندلی، در، پنجره.",
+     '{"items": ["میز", "صندلی", "در", "پنجره"]}'),
+    ("این واژه را با حروف بزرگ بنویس: natural language processing", "NATURAL LANGUAGE PROCESSING"),
+    ("در یک جمله بگو RAID چیست.", "RAID آرایه‌ای از دیسک‌ها برای سرعت و تحمل خطاست."),
+    ("تفاوت کش و رم را در یک جمله بگو.", "کش سریع‌تر و کوچک‌تر از رم است و نزدیک پردازنده."),
+    ("یک جملهٔ کوتاه دربارهٔ خواب کافی بنویس.", "خواب کافی تمرکز و سلامت را بهتر می‌کند."),
 ]
 
 # Question-shaped computations -> bash (same rule: exact arithmetic is never guessed).
@@ -1470,7 +1494,7 @@ _SYNTH_KB: list[tuple[str, str, str]] = [
 _KB_CATEGORIES = ["database_systems", "machine_learning", "medicine", "networking", "security"]
 
 
-def build_synthetic_tool_routing_rows(*, copies_per_item: int = 4) -> list[dict[str, Any]]:
+def build_synthetic_tool_routing_rows(*, copies_per_item: int = 3) -> list[dict[str, Any]]:
     """Synthesise focused `<tool_call>` demonstrations covering every tool and every shape.
 
     Measured history: run #7 had 8 model-authored calls -> bare `<tool_call>` with no body; run #8
@@ -1494,7 +1518,13 @@ def build_synthetic_tool_routing_rows(*, copies_per_item: int = 4) -> list[dict[
         # rows the model learned the pattern from. The old single-line form (tag immediately
         # followed by `{`) taught an off-template layout that llama-server's tool parser does not
         # harvest, so a correct call could still be scored "no_tool_call_emitted".
-        call_block = f"<tool_call>\n{call}\n</tool_call>"
+        # Cycle 55: a `<tool_call>` must be preceded by a CLOSED plan. Run #17 lost 25 points of
+        # `overall` purely on `think_balanced_rate`: every synthetic target was a bare call, so the
+        # model was trained to open a draft and never close it. The plan is one short Persian
+        # sentence (~20 tokens, measured median target = 85 tokens) inside the 448-token Turn-1
+        # budget, so the call still lands well before any cap.
+        plan = "برای پاسخ دقیق و مستند، ابزار مناسب را فراخوانی می‌کنم."
+        call_block = f"<think>\n{plan}\n</think>\n<tool_call>\n{call}\n</tool_call>"
         rows.append(
             {
                 "id": f"synth-route-{len(rows):03d}-{idx}",
@@ -1803,7 +1833,10 @@ def build_epistemic_phase5_datasets(
     # be in the TRAIN split (the `simple_direct_guard` bucket never asks for a tool, and the locked
     # routing prompts therefore remain unseen by construction). Added AFTER the split so they can
     # never occupy a validation slot.
-    synthetic_routing = build_synthetic_tool_routing_rows(copies_per_item=4)
+    # Cycle 55: 4 copies -> 356 routing rows out of 834, and every row carries the ~330-token
+    # compact schema block, so the time budget could only afford HALF an epoch. 3 copies keeps
+    # every shape (6 engine groups, bash, questions and imperatives) and cuts the schema tax.
+    synthetic_routing = build_synthetic_tool_routing_rows(copies_per_item=3)
     train_unique.extend(synthetic_routing)
     # Cycle 54: negative examples are built AFTER the split for the same reason as the routing
     # demos - their prompts are paraphrases, never locked Golden-250 items.

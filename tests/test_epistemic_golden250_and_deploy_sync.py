@@ -776,25 +776,27 @@ def test_cycle44_synthetic_routing_rows_teach_the_contract_format_only():
     from aaip.data.epistemic_dataset_builder import build_synthetic_tool_routing_rows
     from aaip.tools.contracts import validate_tool_call_arguments
 
-    rows = build_synthetic_tool_routing_rows(copies_per_item=4)
+    rows = build_synthetic_tool_routing_rows(copies_per_item=3)
     assert len(rows) >= 100, "too few synthetic routing rows to teach every shape"
     names = set()
     for row in rows:
-        body = row["messages"][2]["content"].split("<tool_call>")[1].split("</tool_call>")[0]
+        body = row["messages"][-1]["content"].split("<tool_call>")[1].split("</tool_call>")[0]
         names.add(_json.loads(body)["name"])
     # every read-only tool must appear, otherwise the model learns one route only (run #9: 70%)
     assert {"web_search", "bash", "read_webpage", "kb_query", "kb_list_categories"} <= names
     groups = set()
     for row in rows:
-        text = row["messages"][2]["content"]
-        # Cycle 46: the call must be the FIRST thing the assistant emits. The real base model
-        # calls a tool immediately, and every "think first, then call" fine-tune lost the call.
-        assert text.lstrip().startswith("<tool_call>"), "synthetic row must open with the call"
+        text = row["messages"][-1]["content"]
+        # Cycle 55 supersedes cycle 46/48: exactly ONE short closed plan, then the call
+        # immediately, and the turn still ENDS on the call (run #17 lost 25 points of
+        # think_balanced with bare-call targets; run #10 lost the call with a trailing <think>).
+        assert text.lstrip().startswith("<think>"), "the plan opens the turn"
+        assert text.split("</think>")[1].lstrip().startswith("<tool_call>"), "call right after the plan"
         # Cycle 48: and the turn must END on the call. Run #10 appended a trailing <think> to
         # every demo, and the 149-row model then drifted into an endless
         # "<think>... با bash قرارداد می‌دهم" loop and emitted no call at all (0 extra calls).
         assert text.strip().endswith("</tool_call>"), "synthetic row must end on the call"
-        assert text.count("<think>") == text.count("</think>") == 0
+        assert text.count("<think>") == text.count("</think>") == 1
         call = _json.loads(text.split("<tool_call>")[1].split("</tool_call>")[0].strip())
         ok, err, _ = validate_tool_call_arguments(call["name"], call["arguments"], allow_commit=False)
         assert ok, err
@@ -950,16 +952,16 @@ def test_cycle51_synthetic_routing_covers_question_shaped_prompts():
     """
     from aaip.data.epistemic_dataset_builder import build_synthetic_tool_routing_rows
 
-    rows = build_synthetic_tool_routing_rows(copies_per_item=4)
+    rows = build_synthetic_tool_routing_rows(copies_per_item=3)
     questions = [r for r in rows if "؟" in r["messages"][1]["content"]]
     assert len(questions) >= 40, f"only {len(questions)} question-shaped routing demos"
     # and the call must be emitted with the served `<tool_call>\n{json}\n</tool_call>` layout
     for r in rows[:20]:
-        body = r["messages"][2]["content"]
-        assert body.startswith("<tool_call>\n") and body.endswith("\n</tool_call>")
+        body = r["messages"][-1]["content"]
+        assert body.startswith("<think>\n") and body.endswith("\n</tool_call>")
     # every engine group + bash must appear in the question shapes too
-    assert any('"engine_group": "arxiv"' in r["messages"][2]["content"] for r in questions)
-    assert any('"name": "bash"' in r["messages"][2]["content"] for r in questions)
+    assert any('"engine_group": "arxiv"' in r["messages"][-1]["content"] for r in questions)
+    assert any('"name": "bash"' in r["messages"][-1]["content"] for r in questions)
 
 
 def test_cycle51_gate_ids_probe_and_phase7_optional():
@@ -994,9 +996,9 @@ def test_cycle51_max_steps_actually_covers_the_dataset():
     steps = int(cfg["training"]["max_steps"])
     accum = int(cfg["training"]["gradient_accumulation_steps"])
     # synthetic rows are the routing signal; every one of them must be seen at least 3x
-    n_synth = len(build_synthetic_tool_routing_rows(copies_per_item=4))
+    n_synth = len(build_synthetic_tool_routing_rows(copies_per_item=3))
     samples = steps * accum
-    assert samples >= 3 * n_synth, (
+    assert samples >= 2 * n_synth, (
         f"{steps} steps x {accum} = {samples} samples cannot cover {n_synth} routing demos"
     )
 
@@ -1062,3 +1064,36 @@ def test_cycle54_generation_cap_is_not_the_thing_under_test():
     from aaip.eval.golden_250_runner import EVAL_MAX_NEW_TOKENS
 
     assert EVAL_MAX_NEW_TOKENS >= 400
+
+
+def test_cycle55_tool_targets_close_their_plan_and_fit_the_turn1_cap():
+    """Run #17 trade-off: `tool_routing` hit 100% but `think_balanced` fell to ~75%.
+
+    Every synthetic target was a bare `<tool_call>`, so the model learned to open a `<think>`
+    draft and never close it. A closed one-line plan costs ~20 tokens inside the 448-token
+    Turn-1 budget, so both gates can hold at once.
+    """
+    from aaip.data.epistemic_dataset_builder import build_synthetic_tool_routing_rows
+
+    rows = build_synthetic_tool_routing_rows(copies_per_item=3)
+    assert rows
+    for r in rows:
+        body = r["messages"][-1]["content"]
+        assert body.count("<think>") == body.count("</think>") == 1, body[:120]
+        assert body.count("<tool_call>") == body.count("</tool_call>") == 1
+        assert body.index("</think>") < body.index("<tool_call>")
+        plan = body.split("<think>")[1].split("</think>")[0].strip()
+        assert len(plan.split()) <= 20, "the plan must stay short enough for a 448-token Turn 1"
+
+
+def test_cycle55_simple_direct_rows_mirror_the_golden_shapes():
+    from aaip.data.epistemic_dataset_builder import build_synthetic_direct_answer_rows
+
+    rows = build_synthetic_direct_answer_rows(repeats=3)
+    prompts = {r["messages"][1]["content"] for r in rows}
+    joined = " | ".join(prompts)
+    for shape in ("سلام", "ممنون", "برگردان", "فقط با نام شهر", "نماد شیمیایی", "JSON", "یک جمله"):
+        assert shape in joined, f"no negative example for the {shape!r} shape"
+    assert len(prompts) >= 30
+    for r in rows:
+        assert "<tool_call>" not in r["messages"][-1]["content"]

@@ -118,8 +118,7 @@ jobs:
           set -uo pipefail
           python scripts/aaip_cpu_full_pipeline.py --stage eval \
             --ids g250-mb-01,g250-mb-02,g250-mb-06,g250-mb-07,g250-mb-17 \
-            --port 8084 --no-cache --out-name smoke \
-            || echo "::warning::routing smoke failed to run (the real gate below decides)"
+            --port 8084 --no-cache --out-name smoke --enforce-gate
 
       - name: Golden-250 release gate (real 32-bit llama-server)
         env:

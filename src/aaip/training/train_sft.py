@@ -420,7 +420,36 @@ def run_training(
     elif resume_from_checkpoint:
         resume_arg = resume_from_checkpoint
 
-    train_result = trainer.train(resume_from_checkpoint=resume_arg)
+    # Cycle 55: run #17 (153 min, tool_routing 100%) had NO heartbeat, NO checkpoint and NO
+    # safety net because this segmented loop was reverted upstream. It is required, not optional:
+    #   * a single multi-hour trainer.train() is one point of failure (run #14 lost 147 min),
+    #   * the job log only shows a heartbeat if we print one ourselves.
+    segment_steps = 20
+    total_steps = max(1, int(getattr(trainer.state, "max_steps", 0) or 0))
+    seg_start = 0
+    train_result = None
+    first = True
+    while seg_start < total_steps:
+        seg_end = min(total_steps, seg_start + segment_steps)
+        print(
+            f"[AAIP] segment: steps {seg_start}->{seg_end} of {total_steps} "
+            f"(global_step={trainer.state.global_step})",
+            flush=True,
+        )
+        train_result = trainer.train(
+            resume_from_checkpoint=resume_arg if first else None,
+            max_steps=seg_end,
+        )
+        first = False
+        seg_start = seg_end
+        try:
+            safe = Path(resolved_out) / ".adapter_checkpoint"
+            safe.mkdir(parents=True, exist_ok=True)
+            model.save_pretrained(str(safe), safe_serialization=True)
+            (safe / "STEP").write_text(str(trainer.state.global_step), encoding="utf-8")
+        except Exception as exc:  # the safety net must never kill a good training run
+            print(f"[AAIP] adapter safety-net save failed: {exc!r}"[:200], flush=True)
+        print(f"[AAIP] ✅ heartbeat: {trainer.state.global_step}/{total_steps} steps done", flush=True)
     eval_metrics = trainer.evaluate() if val_feats else {}
 
     adapter_dir = Path(resolved_out) / "adapter_final"
