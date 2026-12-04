@@ -76,5 +76,8 @@ training:
   gradient_checkpointing: false
   logging_steps: 5
   save_steps: 20
+  # Cycle 56: weights-only snapshot cadence for the trainer callback. A lost hosted
+  # runner (run #14) used to cost the whole run; with this, a partial adapter survives.
+  checkpoint_every: 10
   eval_steps: 40
   save_total_limit: 3

@@ -737,6 +737,30 @@ buckets: `multi_engine_and_bash` **۱۰۰٪** | `false_premise` ۹۰٪ | `true_p
 - تست `test_cycle51_max_steps_actually_covers_the_dataset` تضمین می‌کند هر ۳۵۶ دموی مسیریابی حداقل ۳ بار دیده شوند.
 - بودجه: ۳۴۴ گام × ۱۴.۵ ثانیه (اندازه‌گیری ران #۱۳) ≈ ۸۳ دقیقه، داخل گارد ۲۴۰ دقیقه‌ای.
 
+## دوره ۵۶ — ران #۱۹ در ۱۹ ثانیه مرد: `train(max_steps=)` وجود ندارد (2026-12-04)
+
+**خطای دقیق (از لاگ ران #۱۹):**
+```
+File ".../train_sft.py", line 439, in run_training
+    train_result = trainer.train(resume_from_checkpoint=..., max_steps=seg_end)
+TypeError: train() got unexpected keyword arguments: max_steps.
+```
+امضای واقعی در transformers 4.46 فقط `resume_from_checkpoint`, `trial`, `ignore_keys_for_eval` است.
+یعنی حلقهٔ «segmented training» دورهٔ ۵۵ روی API موجود نبود؛ پیش از این هرگز اجرا نشده بود چون رانهای قبلی به آن نرسیدند.
+
+**مثال نقض برای ادعای «ران #۱۹ فقط یک تایپو بود»:** اگر فقط `max_steps=` را حذف میکردم، حلقهٔ segmentation بیاثر میشد
+و محافظت واقعی (‏۱۴۷ دقیقهٔ از دست رفتهٔ ران #۱۴) هم از بین میرفت. پس سازوکار درست را ساختم:
+
+- `make_heartbeat_callback(model, out_dir, every=10)` → `TrainerCallback.on_step_end`:
+  هر ۱۰ استپ وزنها را در `.adapter_checkpoint/` با `safe_serialization` مینویسد و
+  `[AAIP] ✅ heartbeat: k/N steps done` چاپ میکند.
+- با یک مدل stub تست شد: ۷ استپ ⇒ **۳ بار** ذخیره، `STEP=6`، فایل وزن موجود. (تست ۱۸۵ پاس.)
+- `_promote_checkpoint_adapter()` در pipeline دستنخورده است: اگر رانر گم شود، آداپتور ناقص merge میشود.
+- `checkpoint_every: 10` به کانفیگ اضافه شد.
+
+**درس ثبتشده:** «هر تغییری که API بیرونی را صدا میزند باید اول با امضای واقعی همان نسخه چک شود»
+— این را در تست هم قفل کردم: `assert "max_steps=seg_end" not in src`.
+
 ## دوره ۵۵ — تا آستانهٔ گیت: `tool_routing` ۱۰۰٪ شد؛ دو معیار باقی‌مانده رفع شد (2026-12-04)
 
 **اندازه‌گیری ران #۱۷ (این را خودم از لاگ و artifact بیرون کشیدم):**

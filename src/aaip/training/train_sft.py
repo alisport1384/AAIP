@@ -267,6 +267,41 @@ def render_training_texts(
     return texts, stats
 
 
+def make_heartbeat_callback(model_ref: Any, out_dir: Path, every: int = 10) -> Any:
+    """Return a TrainerCallback that checkpoints weights and prints a heartbeat.
+
+    Why a callback and not a segmented `trainer.train(max_steps=...)` loop: transformers 4.46
+    `Trainer.train()` has NO `max_steps` parameter and raises
+    `TypeError: train() got unexpected keyword arguments: max_steps` (this killed run #19 after
+    19 seconds). The requirement it was meant to serve is real though - run #14 lost 147 minutes
+    of CPU when the hosted runner vanished, leaving no checkpoint and no heartbeat - and a
+    callback satisfies it on every transformers 4.x/5.x version.
+    """
+    from transformers import TrainerCallback
+
+    class _HeartbeatCallback(TrainerCallback):
+        def __init__(self) -> None:
+            self.last_saved = -1
+
+        def on_step_end(self, args, state, control, **kwargs):  # noqa: ANN001
+            step = int(getattr(state, "global_step", 0) or 0)
+            if step <= self.last_saved or step % max(1, int(every)) != 0:
+                return control
+            self.last_saved = step
+            total = int(getattr(state, "max_steps", 0) or 0)
+            try:
+                safe = Path(out_dir) / ".adapter_checkpoint"
+                safe.mkdir(parents=True, exist_ok=True)
+                model_ref.save_pretrained(str(safe), safe_serialization=True)
+                (safe / "STEP").write_text(str(step), encoding="utf-8")
+            except Exception as exc:  # the safety net must never kill a good training run
+                print(f"[AAIP] adapter safety-net save failed: {exc!r}"[:200], flush=True)
+            print(f"[AAIP] ✅ heartbeat: {step}/{total} steps done", flush=True)
+            return control
+
+    return _HeartbeatCallback()
+
+
 def run_training(
     config_path: str | Path,
     train_file: str | Path,
@@ -288,7 +323,14 @@ def run_training(
     import torch
     import transformers
     from peft import LoraConfig, get_peft_model
-    from transformers import AutoModelForCausalLM, AutoTokenizer, Trainer, TrainingArguments, set_seed
+    from transformers import (
+        AutoModelForCausalLM,
+        AutoTokenizer,
+        Trainer,
+        TrainerCallback,
+        TrainingArguments,
+        set_seed,
+    )
 
     yaml_cfg = yaml.safe_load(Path(config_path).read_text(encoding="utf-8"))
     seed = int(yaml_cfg.get("project", {}).get("seed", 42))
@@ -420,36 +462,18 @@ def run_training(
     elif resume_from_checkpoint:
         resume_arg = resume_from_checkpoint
 
-    # Cycle 55: run #17 (153 min, tool_routing 100%) had NO heartbeat, NO checkpoint and NO
-    # safety net because this segmented loop was reverted upstream. It is required, not optional:
-    #   * a single multi-hour trainer.train() is one point of failure (run #14 lost 147 min),
-    #   * the job log only shows a heartbeat if we print one ourselves.
-    segment_steps = 20
-    total_steps = max(1, int(getattr(trainer.state, "max_steps", 0) or 0))
-    seg_start = 0
-    train_result = None
-    first = True
-    while seg_start < total_steps:
-        seg_end = min(total_steps, seg_start + segment_steps)
-        print(
-            f"[AAIP] segment: steps {seg_start}->{seg_end} of {total_steps} "
-            f"(global_step={trainer.state.global_step})",
-            flush=True,
-        )
-        train_result = trainer.train(
-            resume_from_checkpoint=resume_arg if first else None,
-            max_steps=seg_end,
-        )
-        first = False
-        seg_start = seg_end
-        try:
-            safe = Path(resolved_out) / ".adapter_checkpoint"
-            safe.mkdir(parents=True, exist_ok=True)
-            model.save_pretrained(str(safe), safe_serialization=True)
-            (safe / "STEP").write_text(str(trainer.state.global_step), encoding="utf-8")
-        except Exception as exc:  # the safety net must never kill a good training run
-            print(f"[AAIP] adapter safety-net save failed: {exc!r}"[:200], flush=True)
-        print(f"[AAIP] ✅ heartbeat: {trainer.state.global_step}/{total_steps} steps done", flush=True)
+    # Cycle 56: `Trainer.train(max_steps=...)` DOES NOT EXIST (transformers 4.46 raises
+    # `TypeError: train() got unexpected keyword arguments: max_steps`), so run #19 died after
+    # 19 seconds. The heartbeat and the checkpoint safety net still have to survive a lost runner
+    # (run #14 lost 147 min of CPU), and the version-safe way to do that is a CALLBACK:
+    #   * every `checkpoint_every` optimizer steps write `.adapter_checkpoint/` (weights only),
+    #   * print one heartbeat line the job log shows immediately.
+
+
+    trainer.add_callback(
+        make_heartbeat_callback(model, Path(resolved_out), int(train_cfg.get("checkpoint_every", 10)))
+    )
+    train_result = trainer.train(resume_from_checkpoint=resume_arg)
     eval_metrics = trainer.evaluate() if val_feats else {}
 
     adapter_dir = Path(resolved_out) / "adapter_final"

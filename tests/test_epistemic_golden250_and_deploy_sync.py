@@ -1097,3 +1097,31 @@ def test_cycle55_simple_direct_rows_mirror_the_golden_shapes():
     assert len(prompts) >= 30
     for r in rows:
         assert "<tool_call>" not in r["messages"][-1]["content"]
+
+
+def test_cycle56_heartbeat_callback_checkpoints_and_is_version_safe(tmp_path):
+    """Run #19 regression: `trainer.train(max_steps=...)` is not a valid transformers 4.x call.
+
+    The lost-runner protection (run #14 lost 147 min) must come from a callback instead.
+    """
+    from types import SimpleNamespace
+
+    from aaip.training.train_sft import make_heartbeat_callback
+
+    class _StubModel:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def save_pretrained(self, path, **kwargs):  # noqa: ANN001
+            self.calls += 1
+            out = tmp_path / ".adapter_checkpoint"
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "adapter_model.safetensors").write_bytes(b"stub")
+
+    model = _StubModel()
+    cb = make_heartbeat_callback(model, tmp_path, every=2)
+    for step in range(1, 8):
+        cb.on_step_end(None, SimpleNamespace(global_step=step, max_steps=10), None)
+    assert model.calls == 3, "weights must be snapshotted every `every` steps"
+    assert (tmp_path / ".adapter_checkpoint" / "STEP").read_text() == "6"
+    assert (tmp_path / ".adapter_checkpoint" / "adapter_model.safetensors").exists()
