@@ -383,6 +383,15 @@ def score_single_golden_item(
     }
 
 
+def _raw_text(pred: str | dict[str, Any] | None) -> str:
+    """Return the model's raw text for a prediction that may be a str or a dict."""
+    if isinstance(pred, str):
+        return pred
+    if isinstance(pred, dict):
+        return str(pred.get("output") or pred.get("turn1_output") or "")
+    return ""
+
+
 def evaluate_golden_250_predictions(
     items: list[dict[str, Any]],
     predictions_by_id: dict[str, str | dict[str, Any]],
@@ -390,6 +399,9 @@ def evaluate_golden_250_predictions(
     stage: str = "phase6_core",  # "phase6_core" | "phase7_adversarial"
     verify_locks: bool = True,
 ) -> dict[str, Any]:
+    # `predictions_by_id` doubles as the raw-output source for the failure sample below.
+    # A prediction can be a plain string or a dict with an "output" key (both are accepted).
+    raw_outputs = predictions_by_id
     """Aggregate Golden-250 metrics and enforce Zero-Drift Go/No-Go Release Gates."""
     locks_ok = True
     if verify_locks:
@@ -513,7 +525,20 @@ def evaluate_golden_250_predictions(
         "gates": gates,
         "metrics": metrics,
         "per_bucket": per_bucket,
-        "failures_sample": [r for r in scored if not r["overall_passed"]][:10],
+        # Cycle 58: attach the raw generation (bounded) to every failure. Deciding "is this a model
+        # defect or a harness defect?" from a bucket_reason alone cost several runs.
+        "failures_sample": [
+            {
+                **r,
+                # Raw generation, bounded. `raw_outputs` is the prediction map main() holds; it is
+                # optional so offline/replay scoring keeps working unchanged.
+                "raw_output_head": str(
+                    _raw_text(raw_outputs.get(str(r.get("id"))))
+                )[:400],
+            }
+            for r in scored
+            if not r["overall_passed"]
+        ][:12],
     }
 
 

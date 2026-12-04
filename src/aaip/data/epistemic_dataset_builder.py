@@ -60,6 +60,29 @@ _TOOL_CALL_RE = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.DOTALL)
 _CJK_RE = re.compile(r"[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]")
 
 
+# The evaluator appends this to EVERY user turn. Training used to omit it, so at serving time the
+# model saw a call-priming sentence ("اگر به ابزار نیاز داری ابتدا یک <tool_call> ... بفرست") that
+# never appeared in training - and it answered even "سلام! وقت بخیر" with a tool call
+# (run #20/#21: simple_direct_guard 0/50, bucket_reason overthought_or_unsolicited_tool).
+# Prompt parity (same layout in training and serving) is the fix, not a lower threshold.
+_SERVING_USER_SUFFIX = (
+    "\n\nپاسخ خود را فقط به زبان فارسی و بدون هیچ کاراکتر چینی بنویس. "
+    "اگر به ابزار نیاز داری ابتدا یک <tool_call> با JSON معتبر بفرست و سپس منتظر <tool_response> بمان."
+)
+
+
+def _apply_serving_suffix(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Append the evaluator's suffix to the LAST user turn of a row (idempotent)."""
+    out = [dict(m) for m in messages]
+    for m in reversed(out):
+        if str(m.get("role")) == "user":
+            text = str(m.get("content") or "")
+            if _SERVING_USER_SUFFIX.strip()[:20] not in text:
+                m["content"] = text + _SERVING_USER_SUFFIX
+            break
+    return out
+
+
 def _tc(name: str, arguments: dict[str, Any]) -> str:
     payload = json.dumps({"name": name, "arguments": arguments}, ensure_ascii=False)
     return f"<tool_call>\n{payload}\n</tool_call>"
@@ -1566,7 +1589,7 @@ def build_synthetic_tool_routing_rows(*, copies_per_item: int = 3) -> list[dict[
                 "language": "fa",
                 "messages": [
                     {"role": "system", "content": EPISTEMIC_CORE_SYSTEM_PROMPT},
-                    {"role": "user", "content": user_text},
+                    {"role": "user", "content": user_text + _SERVING_USER_SUFFIX},
                     {
                         "role": "assistant",
                         # Cycle 48: the assistant turn ENDS on the call. Run #10 measured the
@@ -1631,7 +1654,7 @@ def build_synthetic_direct_answer_rows(*, repeats: int = 3) -> list[dict[str, An
                     "language": "fa",
                     "messages": [
                         {"role": "system", "content": EPISTEMIC_CORE_SYSTEM_PROMPT},
-                        {"role": "user", "content": prompt},
+                        {"role": "user", "content": prompt + _SERVING_USER_SUFFIX},
                         # no <think>, no <tool_call>: a simple request is answered directly
                         {"role": "assistant", "content": answer},
                     ],

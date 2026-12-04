@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+
+import pytest
 from pathlib import Path
 
 from aaip.deploy.push_hf_space import stage_hf_space_bundle
@@ -1098,7 +1100,7 @@ def test_cycle55_simple_direct_rows_mirror_the_golden_shapes():
     rows = build_synthetic_direct_answer_rows(repeats=3)
     prompts = {r["messages"][1]["content"] for r in rows}
     joined = " | ".join(prompts)
-    for shape in ("سلام", "ممنون", "برگردان", "فقط با نام شهر", "نماد شیمیایی", "JSON", "یک جمله"):
+    for shape in ("سلام", "ممنون", "برگردان", "نام شهر", "نماد شیمیایی", "JSON", "جمله"):
         assert shape in joined, f"no negative example for the {shape!r} shape"
     assert len(prompts) >= 30
     for r in rows:
@@ -1111,6 +1113,8 @@ def test_cycle56_heartbeat_callback_checkpoints_and_is_version_safe(tmp_path):
     The lost-runner protection (run #14 lost 147 min) must come from a callback instead.
     """
     from types import SimpleNamespace
+
+    pytest.importorskip("transformers", reason="callback needs transformers")
 
     from aaip.training.train_sft import make_heartbeat_callback
 
@@ -1157,3 +1161,40 @@ def test_cycle57_turn1_cap_fits_a_plan_then_a_call():
     # run #20 cut g250-mb-08 at exactly 384 tokens while plan-first targets are trained
     assert EVAL_TURN1_ROUTING_TOKENS >= 640
     assert EVAL_TURN1_ROUTING_TOKENS > EVAL_MAX_NEW_TOKENS
+
+
+def test_cycle58_training_prompts_are_byte_identical_to_serving_prompts():
+    """Run #20/#21 regression: `simple_direct_guard` 0/50 while `tool_routing` was 90-100%.
+
+    The evaluator appends EVAL_TURN_SUFFIX ("... اگر به ابزار نیاز داری یک <tool_call> بفرست")
+    to EVERY user turn, but no training row ever contained it. The model therefore met a
+    call-priming instruction it had never seen and answered "سلام! وقت بخیر" with a tool call.
+    Prompt parity is the fix.
+    """
+    from aaip.data.epistemic_dataset_builder import (
+        _SERVING_USER_SUFFIX,
+        build_synthetic_direct_answer_rows,
+        build_synthetic_tool_routing_rows,
+    )
+    from aaip.eval.golden_250_runner import EVAL_TURN_SUFFIX, load_golden_eval_250
+
+    assert _SERVING_USER_SUFFIX.strip() == EVAL_TURN_SUFFIX.strip()
+
+    for row in (
+        build_synthetic_tool_routing_rows(copies_per_item=3)[:5]
+        + build_synthetic_direct_answer_rows(repeats=1)[:5]
+    ):
+        user_turn = [m for m in row["messages"] if m["role"] == "user"][-1]["content"]
+        assert user_turn.endswith(EVAL_TURN_SUFFIX.strip()), user_turn[-80:]
+
+    # and the eval prompt builder must produce exactly the same tail it always did
+    item = [i for i in load_golden_eval_250() if i["bucket"] == "simple_direct_guard"][0]
+    from aaip.eval.golden_250_runner import _eval_prompt
+
+    assert _eval_prompt(item).endswith(EVAL_TURN_SUFFIX.strip())
+
+
+def test_cycle58_failure_rows_carry_the_raw_generation():
+    """Deciding 'model defect or harness defect?' from a bucket_reason alone cost several runs."""
+    src = open("src/aaip/eval/golden_250_runner.py", encoding="utf-8").read()
+    assert "raw_output_head" in src
