@@ -1207,21 +1207,30 @@ def test_cycle58_failure_rows_carry_the_raw_generation():
     assert "raw_output_head" in src
 
 
-def test_cycle59_plans_are_per_row_decisions_not_one_parrot_phrase():
-    """Run #22 taught the SAME plan sentence on all 178 routing rows.
+def test_cycle60_routing_plan_is_the_run21_value_not_per_row_variety(monkeypatch):
+    """Run #23 changed TWO variables at once and the pair regressed the gate.
 
-    Consequence measured in the run's own raw outputs: 232 negatives made clean refusals
-    ("در این تحلیل، نمی‌توانم ... را ارائه دهم") and the plan phrase spilled into unrelated
-    answers ("برای پاسخ دقیق و مستند، ابزار مناسب را فراخوانی می‌کنم" appears in
-    g250-mb-* / adversarial refusals). And `simple_direct_guard` stayed at 0/10.
+    With per-row varied plans AND eval-shaped negatives: simple_direct_guard finally moved
+    0% -> 20%, but adversarial 0.9 -> 0.4, false_premise 1.0 -> 0.4, think_balanced 0.88 -> 0.74,
+    no_repetition 0.92 -> 0.70 and tool_routing 100% -> 70%. One conclusion needs one variable, so
+    the plan returns to exactly the sentence run #21 measured tool_routing=100% with.
     """
-    from aaip.data.epistemic_dataset_builder import build_synthetic_tool_routing_rows
+    from aaip.data.epistemic_dataset_builder import _PLAN_SINGLE, build_synthetic_tool_routing_rows
 
-    rows = build_synthetic_tool_routing_rows(copies_per_item=3)
-    plans = [r["messages"][2]["content"].split("<think>")[1].split("</think>")[0].strip() for r in rows]
-    assert len(set(plans)) == len(plans), "every routing row needs its own decision sentence"
-    assert all(len(p.split()) <= 40 for p in plans)
+    monkeypatch.delenv("AAIP_PLAN_VARIETY", raising=False)
+    rows = build_synthetic_tool_routing_rows(copies_per_item=1)
+    plans = {r["messages"][2]["content"].split("<think>")[1].split("</think>")[0].strip() for r in rows}
+    assert plans == {_PLAN_SINGLE}
     assert all("<tool_call>" in r["messages"][2]["content"] for r in rows)
+    # the plan must stay short: it is what run #21 measured 100% routing with
+    assert len(_PLAN_SINGLE.split()) <= 12
+
+    monkeypatch.setenv("AAIP_PLAN_VARIETY", "1")
+    varied = {
+        r["messages"][2]["content"].split("<think>")[1].split("</think>")[0].strip()
+        for r in build_synthetic_tool_routing_rows(copies_per_item=1)
+    }
+    assert len(varied) > 1
 
 
 def test_cycle59_negative_rows_teach_the_decision_not_to_call():

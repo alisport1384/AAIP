@@ -1325,15 +1325,19 @@ def _build_adversarial_sft_and_dpo() -> tuple[list[dict[str, Any]], list[dict[st
 # out-of-contract tool name or argument.
 # ---------------------------------------------------------------------------------------------
 # Decisions phrased in the model's own voice. Two families:
-#   * tool plans  -> short, varied, and never a single memorised sentence (run #22),
+#   * tool plans (behind AAIP_PLAN_VARIETY=1 only) -> varied, so no single sentence is memorised,
 #   * direct plans -> the negative example's <think>, which teaches WHEN NOT to call.
-_PLAN_TEMPLATES: list[str] = [
+_PLAN_VARIETY_TEMPLATES: list[str] = [
     "این پرسش به داده‌ای بیرون از دانش من نیاز دارد؛ {topic} را با ابزار بررسی می‌کنم.",
     "بدون منبع پاسخ نمی‌دهم؛ ابتدا {topic} را جستجو می‌کنم.",
     "برای اطمینان از صحت، محاسبه/منبع {topic} را با ابزار می‌گیرم.",
     "بدون شاهد مستند پاسخ نمی‌دهم؛ {topic} را با ابزار بررسی می‌کنم.",
     "این مورد را از حافظه حدس نمی‌زنم؛ {topic} را با ابزار راستی‌آزمایی می‌کنم.",
 ]
+# Restored in cycle 60 (see the note in _emit): the plan that run #21 measured tool_routing=100%
+# and adversarial=0.90 with. Kept SHORT and content-free so it cannot swallow a graded answer.
+_PLAN_SINGLE = "برای پاسخ دقیق و مستند، ابزار مناسب را فراخوانی می‌کنم."
+
 _DIRECT_PLAN_TEMPLATES: list[str] = [
     "این پرسش ساده است و به ابزار نیاز ندارد؛ مستقیم پاسخ می‌دهم.",
     "اطلاعات لازم را دارم؛ بدون فراخوانی ابزار جواب می‌دهم.",
@@ -1659,11 +1663,17 @@ def build_synthetic_tool_routing_rows(*, copies_per_item: int = 3) -> list[dict[
         # model was trained to open a draft and never close it. The plan is one short Persian
         # sentence (~20 tokens, measured median target = 85 tokens) inside the 448-token Turn-1
         # budget, so the call still lands well before any cap.
-        # Cycle 59: run #22 taught ONE constant plan sentence on all 178 routing rows. It was
-        # learned as a parrot phrase and spilled into unrelated answers, and it forces
-        # "call a tool" reasoning onto every prompt. Vary the plan per row instead.
-        plan = _PLAN_TEMPLATES[len(rows) % len(_PLAN_TEMPLATES)].format(
-            topic=str(user_text).strip()[:60]
+        # Cycle 60: cycle 59 varied these plans per row AND changed the negatives in the same run.
+        # Run #23 measured the pair: `simple_direct_guard` finally moved 0% -> 20%, but
+        # adversarial 0.9 -> 0.4, false_premise 1.0 -> 0.4, no_repetition 0.92 -> 0.70,
+        # think_balanced 0.88 -> 0.74 and tool_routing 100% -> 70%. Two variables, one conclusion
+        # is impossible, so the constant plan comes back and ONLY the negative rows change.
+        plan = (
+            _PLAN_VARIETY_TEMPLATES[len(rows) % len(_PLAN_VARIETY_TEMPLATES)].format(
+                topic=str(user_text).strip()[:60]
+            )
+            if os.environ.get("AAIP_PLAN_VARIETY", "0") not in ("0", "", "false", "False")
+            else _PLAN_SINGLE
         )
         call_block = f"<think>\n{plan}\n</think>\n<tool_call>\n{call}\n</tool_call>"
         rows.append(
