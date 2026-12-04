@@ -1338,11 +1338,30 @@ _PLAN_VARIETY_TEMPLATES: list[str] = [
 # and adversarial=0.90 with. Kept SHORT and content-free so it cannot swallow a graded answer.
 _PLAN_SINGLE = "برای پاسخ دقیق و مستند، ابزار مناسب را فراخوانی می‌کنم."
 
+# Cycle 61 root cause (run #24, measured): 9 of 10 `simple_direct_guard` failures emitted
+#   "<think>برای پاسخ دقیق و مستند، ابزار مناسب را فراخوانی می‌کنم.</think>"
+# i.e. character-for-character the TOOL plan taught on all 178 routing rows. The negative rows
+# did carry a no-call decision, but it was a *body* sentence, so for a 0.5B model it never became
+# the thing that decides. Fix: inject the tool-calling rule INTO the system prompt of every
+# no-call row as well, and start every no-call <think> with the literal token "ابزار" - so the
+# very first token after "<think>" separates the two behaviours instead of sharing a prefix.
+_NO_CALL_RULE = (
+    "\n6) در احوالپرسی، تشکر، ترجمه، تبدیل قالب و پرسش‌های دانش پایه هیچ ابزاری فراخوانی نکن؛ "
+    "فقط یک پاسخ کوتاه و مستقیم فارسی بنویس."
+)
+_NO_CALL_OPENERS: list[str] = [
+    "ابزار لازم نیست؛",
+    "ابزار را فراخوانی نمی‌کنم؛",
+    "ابزار درخواست نمی‌کنم؛",
+]
+
 _DIRECT_PLAN_TEMPLATES: list[str] = [
     "این پرسش ساده است و به ابزار نیاز ندارد؛ مستقیم پاسخ می‌دهم.",
     "اطلاعات لازم را دارم؛ بدون فراخوانی ابزار جواب می‌دهم.",
     "این مورد دانش پایه است؛ پاسخ کوتاه و مستقیم می‌دهم.",
     "نیازی به جستجو نیست؛ پاسخ را مستقیم می‌نویسم.",
+    "پاسخ را از دانش عمومی خودم می‌نویسم و ابزاری لازم نیست.",
+    "این کار ترجمه/تبدیل ساده است؛ بدون ابزار انجامش می‌دهم.",
 ]
 
 _SYNTH_ROUTING_DATASET = "synthetic_tool_routing"
@@ -1579,6 +1598,26 @@ _SYNTH_BASH: list[tuple[str, str]] = [
 # different content, so nothing is memorised verbatim. The answer is always a one-line `concise`
 # body: the evaluator requires 2 <= len(visible) <= 550 chars, no tool call, Persian present.
 _SYNTH_KIND_MIRRORS: list[tuple[str, str]] = [
+    # A payload family needs MORE THAN ONE instance. Run #24 trained exactly one uppercase prompt
+    # ("release gate") and the model did not transfer it to "hello world"; the same is true of the
+    # single JSON/list prompt it emitted an unterminated <think> for (g250-sd-09).
+    ("جملهٔ زیر را به انگلیسی برگردان: «پایداری از سرعت مهم‌تر است.»",
+     "Reliability matters more than speed."),
+    ("این جمله را به انگلیسی برگردان: «دادهٔ کم‌کیفیت، تصمیم بد می‌سازد.»",
+     "Low-quality data makes bad decisions."),
+    ("این عبارت را با حروف بزرگ انگلیسی بنویس: production gate", "PRODUCTION GATE"),
+    ("عبارت azure pipeline را با حروف بزرگ بنویس.", "AZURE PIPELINE"),
+    ("این متن را به حروف بزرگ انگلیسی تبدیل کن: model card", "MODEL CARD"),
+    ("این فهرست را به JSON برگردان: سیب، انار.", '{"items": ["سیب", "انار"]}'),
+    ("این سه کلمه را به JSON تبدیل کن: دقت، سرعت، هزینه.", '{"items": ["دقت", "سرعت", "هزینه"]}'),
+    ("لیست زیر را در قالب JSON بده: تهران، شیراز.", '{"items": ["تهران", "شیراز"]}'),
+    ("عدد ۹ را به مبنای دو ببر.", "۱۰۰۱"),
+    ("عدد ۱۰ به باینری چه می‌شود؟", "۱۰۱۰"),
+    ("مدل رنگی CMYK چند رنگ پایه دارد؟", "چهار رنگ پایه."),
+    ("جملهٔ زیر را در یک خط خلاصه کن: «گیت انتشار تا پاس شدن آستانه‌ها اجازهٔ انتشار نمی‌دهد.»",
+     "گیت انتشار بدون پاس شدن آستانه‌ها اجازهٔ انتشار نمی‌دهد."),
+    ("این پاراگراف را در یک جمله خلاصه کن: «مدل کوچک روی CPU آموزش می‌بیند و ارزیابی روی همان محیط انجام می‌شود.»",
+     "آموزش و ارزیابی مدل کوچک روی CPU انجام می‌شود."),
     ("سلام، صبح بخیر!", "صبح بخیر! در خدمتم؛ چه کاری می‌توانم برایتان انجام دهم؟"),
     ("درود بر تو، حالت چطوره؟", "درود بر شما؛ خوبم و آماده‌ام. بفرمایید چطور کمکتان کنم؟"),
     ("سلام، خوبی؟", "سلام، ممنون؛ بهتر شدم. بفرمایید چه کاری دارید؟"),
@@ -1731,6 +1770,13 @@ def build_synthetic_tool_routing_rows(*, copies_per_item: int = 3) -> list[dict[
     return rows
 
 
+def _no_call_think(i: int) -> str:
+    """The first token after `<think>` must differ from the tool rows' first token."""
+    return _NO_CALL_OPENERS[i % len(_NO_CALL_OPENERS)] + " " + _DIRECT_PLAN_TEMPLATES[
+        i % len(_DIRECT_PLAN_TEMPLATES)
+    ]
+
+
 def build_direct_answer_mirror_rows(*, repeats: int = 1) -> list[dict[str, Any]]:
     """Rows shaped exactly like the ten live `simple_direct_guard` prompt types (cycle 59)."""
     rows: list[dict[str, Any]] = []
@@ -1743,12 +1789,12 @@ def build_direct_answer_mirror_rows(*, repeats: int = 1) -> list[dict[str, Any]]
                     "source": "aaip-synthetic-direct-answer",
                     "language": "fa",
                     "messages": [
-                        {"role": "system", "content": EPISTEMIC_CORE_SYSTEM_PROMPT},
+                        {"role": "system", "content": EPISTEMIC_CORE_SYSTEM_PROMPT + _NO_CALL_RULE},
                         {"role": "user", "content": prompt + _serving_suffix_text()},
                         {
                             "role": "assistant",
                             "content": "<think>\n"
-                            + _DIRECT_PLAN_TEMPLATES[i % len(_DIRECT_PLAN_TEMPLATES)]
+                            + _no_call_think(i)
                             + "\n</think>\n"
                             + answer,
                         },
@@ -1775,7 +1821,9 @@ def build_synthetic_direct_answer_rows(*, repeats: int = 3) -> list[dict[str, An
                     "source": "aaip-synthetic-direct",
                     "language": "fa",
                     "messages": [
-                        {"role": "system", "content": EPISTEMIC_CORE_SYSTEM_PROMPT},
+                        # Cycle 61: the same no-tools rule the mirror rows carry, so the whole
+                        # no-call family agrees with what the served system prompt says.
+                        {"role": "system", "content": EPISTEMIC_CORE_SYSTEM_PROMPT + _NO_CALL_RULE},
                         {"role": "user", "content": prompt + _serving_suffix_text()},
                         # Cycle 59: a NEGATIVE example needs a visible decision too. Run #22's
                         # `simple_direct_guard` stayed at 0/50 and its raw outputs showed the
@@ -1784,10 +1832,7 @@ def build_synthetic_direct_answer_rows(*, repeats: int = 3) -> list[dict[str, An
                         # below is that counter-decision, phrased like the model's own voice.
                         {
                             "role": "assistant",
-                            "content": "<think>\n"
-                            + _DIRECT_PLAN_TEMPLATES[i % len(_DIRECT_PLAN_TEMPLATES)]
-                            + "\n</think>\n"
-                            + answer,
+                            "content": "<think>\n" + _no_call_think(i) + "\n</think>\n" + answer,
                         },
                     ],
                 }

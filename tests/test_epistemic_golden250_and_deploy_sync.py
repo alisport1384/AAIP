@@ -1302,3 +1302,49 @@ def test_cycle59_training_rows_cover_every_simple_direct_guard_prompt_type():
         assert body.count("<think>") == 1 and body.count("</think>") == 1
         visible = body.split("</think>", 1)[1].strip()
         assert 2 <= len(visible) <= 550, visible
+
+
+def test_cycle61_no_call_rows_carry_the_rule_and_start_thinking_differently():
+    """Run #24, measured: 9 of 10 `simple_direct_guard` failures were
+
+        "<think>برای پاسخ دقیق و مستند، ابزار مناسب را فراخوانی می‌کنم.</think>"
+
+    - character for character the TOOL plan taught on all 178 routing rows. The no-call decision
+    existed only in the *body* of the negative rows, so a 0.5B model never made it the deciding
+    token. Two fixes, both testable without a training run:
+      1) the served system prompt's own escape hatch ("در پرسش‌های ساده مستقیم پاسخ بده") becomes
+         an explicit rule INSIDE the no-call rows' system prompt,
+      2) the first token after `<think>` differs between the families ("ابزار..." vs the tool plan).
+    """
+    from aaip.data.epistemic_dataset_builder import (
+        build_direct_answer_mirror_rows,
+        build_synthetic_direct_answer_rows,
+        build_synthetic_tool_routing_rows,
+    )
+
+    no_call = build_direct_answer_mirror_rows(repeats=1) + build_synthetic_direct_answer_rows(repeats=1)
+    assert no_call
+    for row in no_call:
+        assert "هیچ ابزاری فراخوانی نکن" in row["messages"][0]["content"]
+        first_think_line = row["messages"][-1]["content"].split("<think>")[1].split("\n")[1]
+        assert first_think_line.startswith("ابزار"), first_think_line
+        assert "<tool_call>" not in row["messages"][-1]["content"]
+
+    tool_rows = build_synthetic_tool_routing_rows(copies_per_item=1)
+    for row in tool_rows:
+        assert "هیچ ابزاری فراخوانی نکن" not in row["messages"][0]["content"]
+        first_think_line = row["messages"][-1]["content"].split("<think>")[1].split("\n")[1]
+        assert not first_think_line.startswith("ابزار")
+
+
+def test_cycle61_payload_families_have_more_than_one_instance():
+    """Run #24 trained one uppercase prompt ("release gate") and the graded "hello world" still
+    failed; the single list->JSON prompt produced an unterminated <think>. One example per family
+    is memorisation, not a behaviour."""
+    from aaip.data.epistemic_dataset_builder import _SYNTH_KIND_MIRRORS
+
+    prompts = [p for p, _ in _SYNTH_KIND_MIRRORS]
+    assert sum(1 for p in prompts if "حروف بزرگ" in p) >= 3
+    assert sum(1 for p in prompts if "JSON" in p or "json" in p) >= 3
+    assert sum(1 for p in prompts if "برگردان" in p or "ترجمه" in p) >= 4
+    assert sum(1 for p in prompts if "باینری" in p or "مبنای دو" in p) >= 2
