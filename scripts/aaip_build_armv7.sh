@@ -89,13 +89,22 @@ done
 log "✅ all three binaries are ELF 32-bit ARM"
 
 # --- EXECUTION PROOF (this is the part that makes the claim real) ------------------------------
-log "executing llama-cli under qemu-arm (aarch32 ABI)"
+# The hard evidence is the ABI probe: a native 32-bit ARM program that prints sizeof(void*).
+# It cannot pass unless the process really has an ILP32 ABI.
+log "ABI probe under $QEMU (aarch32) - must print ptr=4"
+cat > "$WORK/abi_probe.c" <<'C'
+#include <stdio.h>
+int main(void){ printf("ptr=%zu\n", sizeof(void *)); return 0; }
+C
+arm-linux-gnueabihf-gcc -O2 "$WORK/abi_probe.c" -o "$WORK/abi_probe"
+PROBE="$($QEMU -L /usr/arm-linux-gnueabihf "$WORK/abi_probe" 2>&1 | tr -d "\r")"
+[ "$PROBE" = "ptr=4" ] || { echo "❌ ABI probe did NOT report a 32-bit pointer: $PROBE" >&2; exit 2; }
+log "✅ ABI probe: $PROBE"
+
+log "executing llama-cli (the real artifact) under $QEMU"
 VER="$($QEMU -L /usr/arm-linux-gnueabihf "$BUILD/bin/llama-cli" --version 2>&1 | tr '\n' ' ')"
 echo "$VER" | grep -q "armv7l" || { echo "❌ llama-cli did not report an armv7l build: $VER" >&2; exit 2; }
 log "✅ $VER"
-
-PTR="$($QEMU -L /usr/arm-linux-gnueabihf "$BUILD/bin/llama-cli" --version 2>/dev/null | grep -c "built with" || true)"
-[ "$PTR" -ge 1 ] || { echo "❌ could not run the binary at all" >&2; exit 2; }
 
 # Best effort: real generation from a 1.1 MB toy model. A CI network hiccup must not hide the
 # fact that the binary already ran, so this block only *adds* evidence.
