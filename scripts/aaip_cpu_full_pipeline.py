@@ -612,10 +612,19 @@ def stage_eval(p: dict[str, Path], *, limit: int, buckets: str, port: int, stage
             gate_ok = bool(rep.get("approved_for_release"))
             log(f"🚦 release gate: {'PASS' if gate_ok else 'BLOCKED'}")
             if enforce_gate and not gate_ok and not os.environ.get("AAIP_ALLOW_GATE_FAILURE"):
-                raise SystemExit(
-                    "❌ release gate blocked: the trained model did not clear tool_routing. "
-                    "Refusing to report success."
-                )
+                # Cycle 63: never print a fixed "tool_routing" sentence - run #24 had all eight
+                # numeric gates green and the real blocker was `certified_on_full_250` (a
+                # `--limit` slice can never certify). Name the actual failing condition(s).
+                failed = [g for g, ok in (rep.get("gates") or {}).items() if not ok]
+                if failed:
+                    why = "failing gate(s): " + ", ".join(failed)
+                else:
+                    why = (
+                        "every numeric threshold passed, but this was a --limit slice so the "
+                        "250-prompt certification did not happen (run limit=250, or use the "
+                        "AAIP_GATE_SUBSET_ACCEPTS_UNCERTIFIED subset job)"
+                    )
+                raise SystemExit(f"❌ release gate blocked: {why}. Refusing to report success.")
     finally:
         srv.terminate()
         try:

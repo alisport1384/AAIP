@@ -1355,3 +1355,22 @@ def test_cycle62_cycle61_system_prompt_rule_is_reverted_and_stays_reverted():
     assert "هیچ ابزاری فراخوانی نکن" not in EPISTEMIC_CORE_SYSTEM_PROMPT
     for r in build_direct_answer_mirror_rows(repeats=1):
         assert "هیچ ابزاری فراخوانی نکن" not in r["messages"][0]["content"]
+
+
+def test_cycle63_both_forcing_steps_carry_the_subset_flag_and_the_error_names_the_gate():
+    """Run #26 (head 06bef8f): the eval printed tool_routing 100%, overall 78%, 8/8 gates green -
+    and the step still exited 1 at the SMOKE step, which lacked the subset flag, so the real
+    50-prompt gate never executed. Same wall as #24, one step earlier."""
+    import yaml
+
+    wf = yaml.safe_load(open(".github/workflows/aaip_cpu_retrain.yml", encoding="utf-8"))
+    steps = wf["jobs"]["retrain"]["steps"]
+    forcing = [s for s in steps if "--enforce-gate" in (s.get("run") or "")]
+    assert len(forcing) >= 2, "both the smoke step and the gate step force the gate"
+    for s in forcing:
+        assert (s.get("env") or {}).get("AAIP_GATE_SUBSET_ACCEPTS_UNCERTIFIED") == "1", s["name"]
+        assert "AAIP_ALLOW_GATE_FAILURE" not in (s.get("env") or {})
+
+    src = open("scripts/aaip_cpu_full_pipeline.py", encoding="utf-8").read()
+    assert "failing gate(s)" in src
+    assert "did not clear tool_routing. Refusing" not in src

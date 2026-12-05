@@ -114,6 +114,11 @@ jobs:
       - name: Routing smoke test (fail fast, ~4 min)
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          # Cycle 63: this step runs the SAME 50-prompt eval with --enforce-gate, so it hit the
+          # identical `certified_on_full_250: false` wall that run #24/#26 hit: the eval printed
+          # 8/8 gates green and overall 78%, then exited 1 and step 11 never ran at all.
+          # Same honest subset flag as the gate step - no threshold changes.
+          AAIP_GATE_SUBSET_ACCEPTS_UNCERTIFIED: "1"
         run: |
           set -uo pipefail
           python scripts/aaip_cpu_full_pipeline.py --stage eval \
@@ -150,7 +155,7 @@ jobs:
           # The routing probe is the acceptance criterion: it must FAIL the job when routing
           # regresses, instead of printing a warning under a green check (run #3's failure mode).
           python scripts/aaip_cpu_full_pipeline.py --stage eval --limit 10 \
-            --buckets multi_engine_and_bash
+            --buckets multi_engine_and_bash --enforce-gate
 
           STATUS=0
           python scripts/aaip_cpu_full_pipeline.py --stage eval --limit "${LIMIT}" || STATUS=$?
