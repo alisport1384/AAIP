@@ -38,7 +38,8 @@ need cmake
 need git
 need arm-linux-gnueabihf-gcc
 need arm-linux-gnueabihf-g++
-need qemu-arm-static
+QEMU="$(command -v qemu-arm-static || command -v qemu-arm || true)"
+[ -n "$QEMU" ] || { echo "❌ missing tool: qemu-arm-static (or qemu-arm)" >&2; exit 1; }
 
 WORK="${WORK_DIR:-/tmp/aaip_armv7}"
 SRC="$WORK/llama.cpp"
@@ -89,11 +90,11 @@ log "✅ all three binaries are ELF 32-bit ARM"
 
 # --- EXECUTION PROOF (this is the part that makes the claim real) ------------------------------
 log "executing llama-cli under qemu-arm (aarch32 ABI)"
-VER="$(qemu-arm-static -L /usr/arm-linux-gnueabihf "$BUILD/bin/llama-cli" --version 2>&1 | tr '\n' ' ')"
+VER="$($QEMU -L /usr/arm-linux-gnueabihf "$BUILD/bin/llama-cli" --version 2>&1 | tr '\n' ' ')"
 echo "$VER" | grep -q "armv7l" || { echo "❌ llama-cli did not report an armv7l build: $VER" >&2; exit 2; }
 log "✅ $VER"
 
-PTR="$(qemu-arm-static -L /usr/arm-linux-gnueabihf "$BUILD/bin/llama-cli" --version 2>/dev/null | grep -c "built with" || true)"
+PTR="$($QEMU -L /usr/arm-linux-gnueabihf "$BUILD/bin/llama-cli" --version 2>/dev/null | grep -c "built with" || true)"
 [ "$PTR" -ge 1 ] || { echo "❌ could not run the binary at all" >&2; exit 2; }
 
 # Best effort: real generation from a 1.1 MB toy model. A CI network hiccup must not hide the
@@ -104,7 +105,7 @@ if [ ! -f "$TINY" ]; then
 fi
 TOKENS=""
 if [ -f "$TINY" ]; then
-  TOKENS="$(qemu-arm-static -L /usr/arm-linux-gnueabihf "$BUILD/bin/llama-cli" \
+  TOKENS="$($QEMU -L /usr/arm-linux-gnueabihf "$BUILD/bin/llama-cli" \
       -m "$TINY" -p "Once upon a time" -n 16 --no-warmup -t 2 2>&1 | grep -E "Generation:" | tail -1)"
   log "generation: ${TOKENS:-<none captured>}"
 else

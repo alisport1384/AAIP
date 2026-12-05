@@ -31,8 +31,16 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf \
-            qemu-user-static cmake file
+          # Cycle 69: ubuntu-26.04 has NO `qemu-user-static` candidate ("has no installation
+          # candidate", exit 100) - the binary package is `qemu-user-static` on older images and
+          # `qemu-user-binfmt`/`qemu-user` on newer ones. Install per package availability and
+          # fail on the tool we actually need (qemu-arm-static), not on a package name.
+          sudo apt-get install -y -qq gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf cmake file || true
+          for pkg in qemu-user-static qemu-user-binfmt qemu-user; do
+            sudo apt-get install -y -qq "${pkg}" && break || echo "package ${pkg} unavailable"
+          done
+          command -v qemu-arm-static || command -v qemu-arm || {
+            echo "::error::no qemu-arm available - cannot PROVE the 32-bit binary runs"; exit 1; }
           arm-linux-gnueabihf-gcc --version | head -1
           qemu-arm-static --version | head -1
 
