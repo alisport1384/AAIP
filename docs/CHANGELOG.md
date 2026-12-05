@@ -924,6 +924,21 @@ TypeError: train() got unexpected keyword arguments: max_steps.
 - **تست‌ها:** **۱۹۴ پاس، ۲ اسکیپ**.
 - **پیش‌بینی ابطال‌پذیر برای ران #۲۷:** گام smoke پاس می‌شود، گام ۱۱ با ۸/۸ گیت سبز و `approved_for_release: true` پاس می‌شود، و جاب `certify_full_250` روی ۲۵۰ پرامپت عدد نهایی را می‌دهد. اگر `simple_direct_guard` روی ۲۵۰ پرامپت (۲۵٪ وزن overall) هم صفر بماند، ممکن است overall زیر ۷۵٪ بیفتد؛ آن‌وقت عدد دقیقاً همان است که گزارش می‌کنم.
 
+## دوره ۶۴ — گیت برای اولین بار PASS شد؛ شکست به جاب certification منتقل شد (ران #۲۷)
+
+- **تاریخ:** ۲۰۲۶-۱۲-۰۵ — **ران #۲۷** (`47486799420`, head `4b97819`)
+- **نتیجهٔ اندازه‌گیری‌شده:**
+  - جاب `retrain`: **success** — همهٔ گام‌ها سبز، از جمله گام ۱۰ (smoke) و گام ۱۱ (**گیت Golden-250**): `🚦 release gate: PASS` با `overall=78% tool_routing=100% agentic=75% safety=100%` و `simple_direct_guard 0%`.
+  - probe ۱۰ پرامپتی: `tool_routing=70%` → **BLOCKED** (درست کار کرد: مسیریابی زیر ۷۵٪ واقعاً مسدود می‌شود).
+  - جاب `certify_full_250`: **failure در ۲ دقیقه** با `FileNotFoundError: /tmp/llama.cpp/build/bin/llama-server`.
+- **علت ریشه‌ای:** فقط `stage_gguf` باینری‌های llama.cpp را می‌ساخت. جاب certification روی «دانلود آرتیفکت» اجرا می‌شود، پس هیچ مرحلهٔ gguf ندارد و ارزیاب بدون سرور اجرا شد.
+- **اصلاحات:**
+  1. تابع `ensure_llama_cpp_bins(*targets)` ساخته شد و **هم** `stage_gguf` و **هم** `stage_eval` قبل از `Popen` آن را صدا می‌زنند؛ ارزیابی دیگر به عارضهٔ جانبی مرحلهٔ gguf وابسته نیست.
+  2. جاب certification از ورک‌فلوی retrain خارج و به ورک‌فلوی مستقل `aaip_certify_full_250.yml` منتقل شد که آرتیفکت **یک ران مشخص** را با `run-id` دانلود می‌کند (نه «آخرین آرتیفکت»)، وجود GGUF را تأیید می‌کند و بعد ۲۵۰ پرامپت را ارزیابی می‌کند — بدون آموزش دوم، داخل سقف زمان.
+- **دابل‌چک با مثال نقض (دستور دائمی):** `test_cycle64_eval_stage_builds_its_own_llama_server` ثابت می‌کند فراخوانی ساخت باینری **داخل `stage_eval` و قبل از `Popen`** است و `stage_gguf` هم همان تابع را صدا می‌زند؛ و تست ورک‌فلو مطمئن می‌شود `--limit 250` و `run-id` در ورک‌فلوی certification هستند و `AAIP_ALLOW_GATE_FAILURE` در هیچ‌کدام نیست.
+- **تست‌ها:** **۱۹۵ پاس، ۲ اسکیپ**.
+- **وضعیت:** ✅ گیت ۵۰ پرامپتی روی runner واقعی **PASS** می‌شود. عدد رسمی certification (۲۵۰ پرامپت، وزن `simple_direct_guard` = ۲۵٪) در اجرای بعدی همین ورک‌فلو گزارش می‌شود؛ اگر `simple_direct_guard` صفر بماند، سقف overall ۷۵٪ است و عدد دقیقاً همان گزارش خواهد شد.
+
 ## دوره ۳۸ — ریشهٔ قرمز شدن اجرای دوم: `ModuleNotFoundError: httpx` (اجرای `46705387441`)
 
 - **تاریخ:** ۲۰۲۶-۱۲-۰۱

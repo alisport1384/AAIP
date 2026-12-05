@@ -359,18 +359,34 @@ def stage_train(p: dict[str, Path], *, force: bool) -> None:
     log(f"🏷️ wrote retrain stamp: {stamp.name}")
 
 
+def ensure_llama_cpp_bins(*targets: str) -> None:
+    """Build the llama.cpp binaries the current stage needs, once.
+
+    Cycle 64: only `stage_gguf` did this. The `certify_full_250` job re-runs the EVAL on an
+    artifact download, so no gguf build happens, and the eval died with
+    `FileNotFoundError: /tmp/llama.cpp/build/bin/llama-server` (job 145611686265, 2 min in).
+    The eval stage now guarantees its own server binary instead of inheriting a side effect.
+    """
+    build = LLAMA_CPP_DIR / "build" / "bin"
+    missing = [t for t in targets if not (build / t).exists()]
+    if not missing:
+        return
+    log(f"🔧 llama.cpp: building missing binarie(s): {', '.join(missing)}")
+    if not LLAMA_CPP_DIR.exists():
+        run(["git", "clone", "--depth", "1", "https://github.com/ggml-org/llama.cpp.git", str(LLAMA_CPP_DIR)])
+    if not (LLAMA_CPP_DIR / "build" / "CMakeCache.txt").exists():
+        run(["cmake", "-B", str(LLAMA_CPP_DIR / "build"), "-S", str(LLAMA_CPP_DIR), "-DGGML_CUDA=OFF"])
+    run([
+        "cmake", "--build", str(LLAMA_CPP_DIR / "build"),
+        "--target", *missing, "-j", str(max(2, os.cpu_count() or 2)),
+    ])
+
+
 def stage_gguf(p: dict[str, Path]) -> None:
     log("\n=== [3/6] 32-bit GGUF export ===")
     if not merged_is_valid(p["core_merged"]):
         raise SystemExit("❌ Phase 6 merged model missing -> run --stage train first")
-    if not (LLAMA_CPP_DIR / "build" / "bin" / "llama-quantize").exists():
-        if not LLAMA_CPP_DIR.exists():
-            run(["git", "clone", "--depth", "1", "https://github.com/ggml-org/llama.cpp.git", str(LLAMA_CPP_DIR)])
-        run(["cmake", "-B", str(LLAMA_CPP_DIR / "build"), "-S", str(LLAMA_CPP_DIR), "-DGGML_CUDA=OFF"])
-        run([
-            "cmake", "--build", str(LLAMA_CPP_DIR / "build"),
-            "--target", "llama-quantize", "llama-server", "-j", str(max(2, os.cpu_count() or 2)),
-        ])
+    ensure_llama_cpp_bins("llama-quantize", "llama-server")
     p["gguf"].mkdir(parents=True, exist_ok=True)
     q4 = p["gguf"] / "aaip-epistemic-core-0.5b-Q4_K_M.gguf"
     if q4.exists() and (p["core_merged"] / "config.json").stat().st_mtime <= q4.stat().st_mtime:
@@ -551,6 +567,7 @@ def stage_eval(p: dict[str, Path], *, limit: int, buckets: str, port: int, stage
     lora = p["gguf"] / "AAIP-Adversarial-DoRA-r8-f16.gguf"
     if not q4.exists():
         raise SystemExit("❌ Q4_K_M GGUF missing -> run --stage gguf first")
+    ensure_llama_cpp_bins("llama-server")
     cmd = [
         str(LLAMA_CPP_DIR / "build" / "bin" / "llama-server"),
         "-m", str(q4), "--host", "127.0.0.1", "--port", str(port),

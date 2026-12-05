@@ -1331,9 +1331,13 @@ def test_cycle62_subset_gate_flag_accepts_uncertified_but_never_relaxes_a_thresh
 def test_cycle62_workflow_admits_the_subset_and_reports_the_real_blocker():
     src = open(".github/workflows/aaip_cpu_retrain.yml", encoding="utf-8").read()
     assert "AAIP_GATE_SUBSET_ACCEPTS_UNCERTIFIED" in src
-    assert "AAIP_ALLOW_GATE_FAILURE" not in src.replace("AAIP_ALLOW_GATE_FAILURE: \"\"", "")
-    assert "certify_full_250" in src and "--limit 250" in src
+    assert "AAIP_ALLOW_GATE_FAILURE" not in src
     assert "aaip_print_blocking_gates.py" in src
+    # Cycle 64: certification lives in its own workflow, because the retrain job cannot afford
+    # 250 prompts after training inside the 350-min cap.
+    cert = open(".github/workflows/aaip_certify_full_250.yml", encoding="utf-8").read()
+    assert "--limit 250" in cert and "run-id" in cert
+    assert "AAIP_ALLOW_GATE_FAILURE" not in cert
 
 
 def test_cycle62_cycle61_system_prompt_rule_is_reverted_and_stays_reverted():
@@ -1374,3 +1378,16 @@ def test_cycle63_both_forcing_steps_carry_the_subset_flag_and_the_error_names_th
     src = open("scripts/aaip_cpu_full_pipeline.py", encoding="utf-8").read()
     assert "failing gate(s)" in src
     assert "did not clear tool_routing. Refusing" not in src
+
+
+def test_cycle64_eval_stage_builds_its_own_llama_server():
+    """certify_full_250 (job 145611686265) died in 2 min with
+    FileNotFoundError: /tmp/llama.cpp/build/bin/llama-server, because only the GGUF stage ever
+    built llama.cpp and the certification job re-runs the EVAL on a downloaded artifact."""
+    src = open("scripts/aaip_cpu_full_pipeline.py", encoding="utf-8").read()
+    assert "def ensure_llama_cpp_bins(" in src
+    eval_part = src[src.index("def stage_eval("):]
+    assert 'ensure_llama_cpp_bins("llama-server")' in eval_part.split("subprocess.Popen(cmd")[0]
+    gguf_part = src[src.index("def stage_gguf("):]
+    gguf_part = gguf_part[: gguf_part.index("\ndef ")]
+    assert 'ensure_llama_cpp_bins("llama-quantize", "llama-server")' in gguf_part
