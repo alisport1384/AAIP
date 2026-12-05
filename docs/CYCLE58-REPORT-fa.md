@@ -534,3 +534,70 @@ g250-sd-01..08, sd-10:
    رفتار سرو را عوض می‌کند.
 
 تا انتخاب شما، `main` دست‌نخورده و سبز می‌ماند.
+
+# ۱۹) نیاز جدید شما: اجرا روی ۳۲ بیت / armeabi-v7a + قابلیت آموزش
+
+## ۱۹.۱ جستجو (اول، قبل از هر کاری) — ۱۰ منبع
+| منبع | یافته |
+|---|---|
+| `llama.cpp` docs/android.md + build.md | ساخت Android با NDK، `GGML_NATIVE=OFF` برای cross، `GGML_OPENMP=OFF`، `GGML_LLAMAFILE=OFF` (llamafile روی Android نیست) |
+| upstream issue **#11636** | cross-build برای armv7 با خطای `vld1q_f16` می‌شکند: NEON-FP16 روی armv7 وجود ندارد ⇒ **`GGML_LLAMAFILE=OFF` اجباری است** |
+| discussion **#1474** | تلاش برای ساختن با `-march=armv7-a+dotprod` شکست می‌خورد |
+| PR **#48 / PocketGGUF** | یک اپ واقعی armv7 با `-mfpu=neon -mfloat-abi=softfp -DGGML_NATIVE=OFF`؛ مدل ۱۰۰MB و ۱.۵–۵ tok/s روی گوشی ۳۲ بیتی |
+| fork `fix/armv7-size-t-constants` | روی `size_t` ۳۲ بیتی، `4ull*1024*1024*1024` صفر می‌شود ⇒ در llama.cpp باگ‌های ۳۲ بیتی واقعی‌اند |
+| vulkan 32-bit bug report | GPU روی ۳۲ بیت عملاً کار نمی‌کند ⇒ مسیر ۳۲ بیتی = **CPU only** |
+| PyTorch forums (ptrblck/tom) | «PyTorch روی ۳۲ بیت ARM را نمی‌توان کاملاً کارآمد دانست»؛ توزیع رسمی ۳۲ بیتی متوقف شده |
+| `damiurgent/PyTorch_v2.3.0_armv7l` | تنها راه آموزش ۳۲ بیتی، wheelهای **غیررسمی** با ۱۴ روز کامپایل است — برای تولید قابل اتکا نیست |
+| KleidiAI docs | `GGML_CPU_KLEIDIAI` فقط arm64 مجاز است، نه ۳۲ بیت |
+
+## ۱۹.۲ ابطال‌های عملی (انجام‌شده، نه فرضی)
+| فرضیه | آزمایش | نتیجه |
+|---|---|---|
+| «در سندباکس نمی‌توان ۳۲ بیت را ساخت» | نصب `gcc-arm-linux-gnueabihf` + `qemu-user-static` | **رد شد** — نصب و اجرا شد (`ptr=4`) |
+| «کافی است `-march=armv7-a` بدهیم» | همین کار روی هاست x86 | **رد شد** — CMake فلگ‌های `-msse4.2/-mf16c/-mfma` را تشخیص داد و ساخت شکست |
+| «با toolchain file ساخته می‌شود» | `CMAKE_TOOLCHAIN_FILE` + `GGML_LLAMAFILE=OFF` | **تأیید شد** — ۳ باینری، صفر خطا |
+| «لینک شدن = اجرا شدن» | اجرا زیر `qemu-arm-static` | **رد نشد ولی ناکافی بود** ⇒ اجرای واقعی انجام شد |
+| «آموزش روی ۳۲ بیت ممکن است» | `pip download torch --platform manylinux_2_28_armv7l` | **رد شد** — هیچ wheelی نیست (ولی aarch64 هست: `exit=0`) |
+
+## ۱۹.۳ نتیجهٔ اندازه‌گیری‌شده (شاهد، نه ادعا)
+
+```
+$ arm-linux-gnueabihf-gcc / cmake (toolchain armv7l, llamafile OFF, native OFF)
+[100%] Built target llama-server        ← llama-cli, llama-server, llama-quantize
+$ file build32/bin/llama-cli  →  ELF 32-bit LSB pie executable, ARM, EABI5
+
+$ qemu-arm-static ./build32/bin/llama-cli --version
+version: 1.1.1-dev (build 1, commit 7f6ead1) built with GNU 14.2.0 for Linux armv7l
+
+$ qemu-arm-static ./build32/bin/llama-cli -m stories260K.gguf -p "Once upon a time" -n 24
+Her cat score space in the woop. She was so exc
+[ Prompt: 409.5 t/s | Generation: 172.8 t/s ]
+
+$ qemu-arm-static ./build32/bin/llama-server -m stories260K.gguf --port 8099
+GET /health → {"status":"ok"}
+POST /v1/chat/completions → 12 completion tokens, finish_reason=length
+
+$ qemu-arm-static ./build32/bin/llama-quantize stories260K.gguf out.gguf Q8_0
+1,185,376 B → 379,168 B در ۱۳۰ میلی‌ثانیه
+```
+
+**پس بند ۱ شما (اجرا روی ۳۲ بیت / armeabi-v7a): تأییدشده و قابل تکرار شد** — نه با ادعا،
+بلکه با اجرا. هر دو مسیر سرو (`llama-cli`, `llama-server`) روی ABI ۳۲ بیتی کار می‌کنند.
+
+## ۱۹.۴ بند ۲ شما (قابلیت آموزش) — واقعیت اندازه‌گیری‌شده
+- آموزش **روی هاب ۶۴ بیتی** انجام و تأیید شده است: ۹ ران کامل GitHub Actions، هر یک ۶۹۰ ردیف،
+  ۱۰۱ استپ، ~۱۲۰–۱۹۰ دقیقه، با certification ۲۵۰ پرامپتی (overall ۷۶.۴٪).
+- آموزش **روی خود دستگاه ۳۲ بیتی** در عمل ممکن نیست: `torch` هیچ wheel برای `armv7l` ندارد
+  (تأیید با `pip download --platform`)، و تنها راه، wheelهای غیررسمی با کامپایل ۱۴ روزه است.
+- یعنی مدل ۳۲ بیتی می‌شود اما آموزش نمی‌شود؛ مدل آموزش‌دیده (۶۴ بیتی) به GGUF تبدیل می‌شود و
+  **همان GGUF روی ۳۲ بیت اجرا می‌شود** — این تقسیم کار همان چیزی است که در بالا اثبات شد.
+
+## ۱۹.۵ تحویل‌شدنی‌های کد
+| فایل | کار |
+|---|---|
+| `scripts/aaip_build_armv7.sh` | ساخت + **اجرای اثباتی** سه باینری؛ خروجی `artifacts/armv7/armv7_receipt.json` |
+| `.github/workflows/aaip_armv7_build.yml` | همان کار در CI با toolchain و qemu، و تأیید «ELF 32-bit» برای هر سه باینری |
+| `artifacts/armv7/` | باینری‌های ساخته‌شدهٔ این سندباکس + رسید JSON با همهٔ اعداد بالا |
+| تست‌ها | ۱۹۸ پاس (دو تست جدید: پین‌کردن فلگ‌ها، و صداقت رسید دربارهٔ آموزش) |
+
+**`main` سبز و دست‌نخورده مانده است** (certification: overall ۷۶.۴٪، tool_routing ۱۰۰٪).

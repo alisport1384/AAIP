@@ -1411,3 +1411,46 @@ def test_cycle65_a_crashed_eval_can_never_print_a_gate_verdict():
     cert = open(".github/workflows/aaip_certify_full_250.yml", encoding="utf-8").read()
     for dep in ("httpx", "sympy", "beautifulsoup4", "lxml", "pydantic"):
         assert dep in cert, f"certification job must install runtime dep {dep}"
+
+
+def test_armv7_script_pins_the_flags_that_actually_make_an_armv7_build():
+    """A 32-bit build only works with a real toolchain file and llamafile OFF.
+
+    Measured in this workspace: passing `-march=armv7-a` as CMAKE_C_FLAGS on a native host makes
+    CMake detect x86 flags (`-msse4.2`, `-mf16c`, `-mfma`) and the build dies; and llamafile's
+    sgemm needs `vld1q_f16`, which does not exist without __ARM_FEATURE_FP16_VECTOR_ARITHMETIC
+    (upstream issue #11636). The script must therefore carry a toolchain file, GGML_LLAMAFILE=OFF
+    and GGML_NATIVE=OFF - and it must EXECUTE the result, not merely link it.
+    """
+    sh = open("scripts/aaip_build_armv7.sh", encoding="utf-8").read()
+    assert "CMAKE_TOOLCHAIN_FILE" in sh
+    assert "CMAKE_SYSTEM_PROCESSOR armv7l" in sh
+    assert "GGML_LLAMAFILE=OFF" in sh and "GGML_NATIVE=OFF" in sh
+    assert "GGML_CPU_ARM_ARCH=armv7-a+neon" in sh
+    assert "qemu-arm-static" in sh, "the script must execute the binary, not just build it"
+    assert 'grep -q "ELF 32-bit"' in sh
+    assert "armv7l" in sh and "armv7_receipt.json" in sh
+
+    wf = open(".github/workflows/aaip_armv7_build.yml", encoding="utf-8").read()
+    assert "qemu-user-static" in wf and "gcc-arm-linux-gnueabihf" in wf
+    assert "aaip_build_armv7.sh" in wf
+    assert "ELF 32-bit" in wf, "CI must assert the ELF class of every artifact"
+
+
+def test_armv7_receipt_is_honest_about_training():
+    """The 32-bit device is an INFERENCE target; training needs 64-bit.
+    Verified: `pip download torch --platform manylinux_2_28_armv7l` finds nothing, while the
+    aarch64 wheel exists. A receipt that claimed training on armv7 would be false."""
+    import json
+    import os
+
+    path = "artifacts/armv7/armv7_receipt.json"
+    if not os.path.exists(path):
+        import pytest
+
+        pytest.skip("receipt is produced by scripts/aaip_build_armv7.sh")
+    rep = json.load(open(path, encoding="utf-8"))
+    assert "armeabi-v7a" in rep["target"]
+    assert rep["elf"].startswith("32-bit")
+    assert "armv7l" in rep["version_line"]
+    assert "64-bit" in rep["training_note"]

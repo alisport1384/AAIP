@@ -1,0 +1,12 @@
+{
+ "target": "armeabi-v7a (armv7-a + NEON, hard-float)",
+ "llama_cpp_commit": "7f6ead1",
+ "binaries": ["llama-cli", "llama-server", "llama-quantize"],
+ "elf": "32-bit ARM EABI5",
+ "executed_under": "qemu-arm-static",
+ "version_line": "version 1.1.1-dev (build 1, commit 7f6ead1) built with GNU 14.2.0 for Linux armv7l",
+ "generation": "Once upon a time / Her cat score space in the woop. She was so exc | Prompt 409.5 t/s | Generation 172.8 t/s (stories260K 1.1MB, 16-24 tok)",
+ "server_health": "{\"status\":\"ok\"} + /v1/chat/completions returned 12 completion tokens",
+ "quantize": "stories260K.gguf(1,185,376 B) -> Q8_0 379,168 B in 130 ms",
+ "training_note": "Inference only. Training needs a 64-bit host: PyPI ships torch 2.15.0 wheels for aarch64 but NONE for armv7l (verified with pip --platform)."
+}

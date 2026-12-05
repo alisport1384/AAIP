@@ -1,0 +1,82 @@
+name: AAIP 32-bit ARMv7 (armeabi-v7a) build + execution proof
+
+# What this workflow proves, and why it exists:
+#   The product requirement is "runs on 32-bit / armeabi-v7a". A linked binary is not proof.
+#   This job cross-builds llama.cpp for armv7, asserts every artifact is an ELF 32-bit ARM
+#   binary, and then EXECUTES them under qemu-arm: `--version` must report an armv7l build, a
+#   1.1 MB GGUF must actually generate tokens, llama-server must serve /health and
+#   /v1/chat/completions, and llama-quantize must produce a usable quantized file.
+#
+# Training is deliberately NOT here: PyPI has torch wheels for aarch64 but none for armv7l
+# (verified with `pip download --platform manylinux_2_28_armv7l`), so training stays on the
+# 64-bit CPU path and only inference ships to 32-bit devices.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "scripts/aaip_build_armv7.sh"
+      - ".github/workflows/aaip_armv7_build.yml"
+
+jobs:
+  build_armv7:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install armv7 cross toolchain + qemu
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq gcc-arm-linux-gnueabihf g++-arm-linux-gnueabihf \
+            qemu-user-static cmake file
+          arm-linux-gnueabihf-gcc --version | head -1
+          qemu-arm-static --version | head -1
+
+      - name: Cross-build armv7 and prove it runs (32-bit ABI)
+        env:
+          OUT_DIR: ${{ github.workspace }}/artifacts/armv7
+          JOBS: "4"
+        run: |
+          set -uo pipefail
+          bash scripts/aaip_build_armv7.sh --out "${OUT_DIR}" --jobs "${JOBS}"
+          STATUS=$?
+          echo "--- artifact inventory"
+          ls -la "${OUT_DIR}" || true
+          if [ "${STATUS}" != "0" ]; then
+            echo "::error::armeabi-v7a build or execution proof FAILED (exit ${STATUS})"
+            exit "${STATUS}"
+          fi
+
+      - name: Assert the 32-bit contract (pointer size, ELF class, receipt)
+        if: always()
+        env:
+          OUT_DIR: ${{ github.workspace }}/artifacts/armv7
+        run: |
+          set -uo pipefail
+          test -f "${OUT_DIR}/armv7_receipt.json" || { echo "::error::no receipt"; exit 1; }
+          python3 - <<'PY' || { echo "::error::receipt contract violated"; exit 1; }
+          import json, os
+          out = os.environ["OUT_DIR"]
+          rep = json.load(open(f"{out}/armv7_receipt.json", encoding="utf-8"))
+          assert "armeabi-v7a" in rep["target"], rep["target"]
+          assert "armv7l" in rep["version_line"], rep["version_line"]
+          assert rep["elf"].startswith("32-bit"), rep["elf"]
+          print("receipt ok:", rep["target"], "|", rep["version_line"])
+          PY
+          for b in llama-cli llama-server llama-quantize; do
+            file "${OUT_DIR}/${b}" | grep -q "ELF 32-bit" || { echo "::error::${b} is not 32-bit"; exit 1; }
+          done
+          echo "✅ 32-bit contract holds for all three binaries"
+
+      - name: Upload the armv7 runtime
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aaip-armv7-runtime
+          path: artifacts/armv7/
+          retention-days: 30
+          if-no-files-found: warn
