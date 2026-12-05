@@ -1454,3 +1454,26 @@ def test_armv7_receipt_is_honest_about_training():
     assert rep["elf"].startswith("32-bit")
     assert "armv7l" in rep["version_line"]
     assert "64-bit" in rep["training_note"]
+
+
+def test_train_report_is_honest_about_32bit_vs_training():
+    """Requirement 2 is 'trainability'. The report must not claim it on a 32-bit ABI: PyPI has
+    no torch wheel for armv7l (aarch64 exists), so 32-bit devices RUN and 64-bit hosts TRAIN."""
+    import json
+    import subprocess
+    import sys
+
+    out = subprocess.run(
+        [sys.executable, "scripts/aaip_train_report.py"], capture_output=True, text=True
+    )
+    rep = json.loads(out.stdout)
+    assert rep["pointer_bits"] in (32, 64)
+    assert "armv7l" in rep["why"] or "aarch64" in rep["why"]
+    assert rep["shipping_path"].startswith("train on a 64-bit host")
+    # exit code must encode trainability, so CI can assert it instead of parsing prose
+    assert out.returncode in (0, 3)
+    assert (out.returncode == 0) == bool(rep["trainable_here"])
+
+    wf = open(".github/workflows/aaip_armv7_build.yml", encoding="utf-8").read()
+    assert "aaip_train_report.py" in wf
+    assert 'rep["trainable_here"] is True' in wf

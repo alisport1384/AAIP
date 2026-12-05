@@ -82,6 +82,33 @@ jobs:
           done
           echo "✅ 32-bit contract holds for all three binaries"
 
+      # ── Requirement 2: TRAINABILITY ────────────────────────────────────────────────────────
+      # Reported as facts, on a 64-bit runner where the trainer actually exists. The 32-bit
+      # runner is impossible by construction: PyPI has no torch wheel for armv7l.
+      - name: Prove trainability (64-bit CPU trainer) and the 32-bit split
+        if: always()
+        run: |
+          set -uo pipefail
+          python -m pip install --upgrade pip -q
+          pip install -q --index-url https://download.pytorch.org/whl/cpu torch
+          pip install -q "transformers>=4.46,<5" "datasets>=2.20,<4" "accelerate>=0.34,<2" \
+            peft pyyaml numpy scipy tqdm python-dotenv sentencepiece safetensors huggingface_hub
+          pip install -q -e .
+          python scripts/aaip_train_report.py | tee /tmp/train_report.json
+          STATUS=${PIPESTATUS[0]}
+          python - <<'PY'
+          import json
+          rep = json.load(open("/tmp/train_report.json", encoding="utf-8"))
+          assert rep["pointer_bits"] == 64, rep
+          assert rep["torch"] != "missing", rep
+          assert rep["trainable_here"] is True, rep
+          assert rep["trainer"].startswith("importable"), rep
+          print("✅ training capability verified on a 64-bit host:", rep["trainer"], rep["torch"])
+          PY
+          if [ "${STATUS}" != "0" ]; then
+            echo "::error::trainer is not usable on this runner"; exit "${STATUS}"; fi
+          echo "ℹ️ 32-bit path: train here -> GGUF -> run on armeabi-v7a (verified in the step above)"
+
       - name: Upload the armv7 runtime
         if: always()
         uses: actions/upload-artifact@v4
