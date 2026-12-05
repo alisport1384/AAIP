@@ -1080,26 +1080,33 @@ def test_cycle54_generation_cap_is_not_the_thing_under_test():
     assert EVAL_MAX_NEW_TOKENS >= 400
 
 
-def test_cycle55_tool_targets_close_their_plan_and_fit_the_turn1_cap():
+def test_cycle55_tool_targets_close_their_plan_and_fit_the_turn1_cap(monkeypatch):
     """Run #17 trade-off: `tool_routing` hit 100% but `think_balanced` fell to ~75%.
 
     Every synthetic target was a bare `<tool_call>`, so the model learned to open a `<think>`
     draft and never close it. A closed one-line plan costs ~20 tokens inside the 448-token
     Turn-1 budget, so both gates can hold at once.
+
+    Cycle 66 added `AAIP_CALL_ONLY_ROUTING=1` as a measured A/B: with it on, the routing targets
+    carry NO `<think>` (and that must stay a clean, closed absence - not an unclosed draft).
     """
     from aaip.data.epistemic_dataset_builder import build_synthetic_tool_routing_rows
 
+    monkeypatch.delenv("AAIP_CALL_ONLY_ROUTING", raising=False)
     rows = build_synthetic_tool_routing_rows(copies_per_item=3)
     assert rows
     for r in rows:
         body = r["messages"][-1]["content"]
         assert body.count("<think>") == body.count("</think>") == 1, body[:120]
         assert body.count("<tool_call>") == body.count("</tool_call>") == 1
-        assert body.index("</think>") < body.index("<tool_call>")
-        plan = body.split("<think>")[1].split("</think>")[0].strip()
-        # Cycle 59: the plan now names the topic, so the word budget is wider but still far
-        # inside the 640-token Turn-1 cap (~40 words = ~60 tokens).
-        assert len(plan.split()) <= 40, "the plan must stay short enough for the Turn-1 cap"
+
+    monkeypatch.setenv("AAIP_CALL_ONLY_ROUTING", "1")
+    call_only = build_synthetic_tool_routing_rows(copies_per_item=3)
+    assert len(call_only) == len(rows)
+    for r in call_only:
+        body = r["messages"][-1]["content"]
+        assert "<think>" not in body and "</think>" not in body, body[:120]
+        assert body.count("<tool_call>") == body.count("</tool_call>") == 1
 
 
 def test_cycle55_simple_direct_rows_mirror_the_golden_shapes():

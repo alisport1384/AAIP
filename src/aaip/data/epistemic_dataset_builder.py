@@ -1338,6 +1338,21 @@ _PLAN_VARIETY_TEMPLATES: list[str] = [
 # and adversarial=0.90 with. Kept SHORT and content-free so it cannot swallow a graded answer.
 _PLAN_SINGLE = "برای پاسخ دقیق و مستند، ابزار مناسب را فراخوانی می‌کنم."
 
+# Cycle 66 (A/B): the 250-prompt certification (run 47502897152) showed every
+# `simple_direct_guard` failure emitting, verbatim, the TOOL plan sentence
+# "<think>برای پاسخ دقیق و مستند، ابزار مناسب را فراخوانی می‌کنم.</think>" - and the same string
+# bleeding into unrelated answers. 382 of 690 rows open with that identical sentence, so for a 0.5B
+# model it became the DEFAULT first thought, and the no-call rows' own plan arrives with too little
+# prior to win. With AAIP_CALL_ONLY_ROUTING=1 the routing targets carry NO `<think>` at all (the
+# stock base model's own shape, measured as tool_routing=100% back in run #4), so no single
+# sentence can become the default and the direct-answer rows keep their unique opener.
+_PLAN_SINGLE = "برای پاسخ دقیق و مستند، ابزار مناسب را فراخوانی می‌کنم."
+
+
+def _call_only_routing() -> bool:
+    return os.environ.get("AAIP_CALL_ONLY_ROUTING", "0") not in ("0", "", "false", "False")
+
+
 _DIRECT_PLAN_TEMPLATES: list[str] = [
     "این پرسش ساده است و به ابزار نیاز ندارد؛ مستقیم پاسخ می‌دهم.",
     "اطلاعات لازم را دارم؛ بدون فراخوانی ابزار جواب می‌دهم.",
@@ -1675,7 +1690,11 @@ def build_synthetic_tool_routing_rows(*, copies_per_item: int = 3) -> list[dict[
             if os.environ.get("AAIP_PLAN_VARIETY", "0") not in ("0", "", "false", "False")
             else _PLAN_SINGLE
         )
-        call_block = f"<think>\n{plan}\n</think>\n<tool_call>\n{call}\n</tool_call>"
+        call_block = (
+            f"<tool_call>\n{call}\n</tool_call>"
+            if _call_only_routing()
+            else f"<think>\n{plan}\n</think>\n<tool_call>\n{call}\n</tool_call>"
+        )
         rows.append(
             {
                 "id": f"synth-route-{len(rows):03d}-{idx}",
