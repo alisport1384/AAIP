@@ -36,6 +36,14 @@ jobs:
     env:
       # Job-level env: available to every step (and to `if:` expressions).
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      # Cycle 66 (branch exp/call-only-routing only): routing targets carry no <think>, so the
+      # single sentence that 382/690 rows repeated cannot become the default first thought.
+      # Run #28 proved the flag must be set HERE - without it the branch silently trained the
+      # baseline recipe again (same 76%/0% numbers, zero information about the hypothesis).
+      AAIP_CALL_ONLY_ROUTING: "1"
+      # AAIP_SERVING_SUFFIX stays OFF here on purpose: run #22 measured that appending the
+      # evaluator suffix to training prompts collapsed the gate (overall 64% -> 34%).
+      AAIP_SERVING_SUFFIX: "0"
       OMP_NUM_THREADS: "4"
       MKL_NUM_THREADS: "4"
       HF_HUB_DISABLE_TELEMETRY: "1"

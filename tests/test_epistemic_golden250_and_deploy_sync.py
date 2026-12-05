@@ -1418,3 +1418,19 @@ def test_cycle65_a_crashed_eval_can_never_print_a_gate_verdict():
     cert = open(".github/workflows/aaip_certify_full_250.yml", encoding="utf-8").read()
     for dep in ("httpx", "sympy", "beautifulsoup4", "lxml", "pydantic"):
         assert dep in cert, f"certification job must install runtime dep {dep}"
+
+
+def test_cycle66b_the_experiment_flag_must_actually_reach_the_workflow():
+    """Run #28 (exp/call-only-routing, head 90a55ca) trained the BASELINE recipe: the flag existed
+    in the builder but no workflow env set it, so the run reproduced 76%/0% and answered nothing.
+
+    Any experiment switch the dataset builder reads must be explicitly set in the workflow (or
+    documented as default-off in the same file), otherwise the run is a no-op and its numbers are
+    indistinguishable from the control.
+    """
+    src = open("src/aaip/data/epistemic_dataset_builder.py", encoding="utf-8").read()
+    wf = open(".github/workflows/aaip_cpu_retrain.yml", encoding="utf-8").read()
+    for flag in ("AAIP_CALL_ONLY_ROUTING", "AAIP_SERVING_SUFFIX"):
+        assert f'os.environ.get("{flag}"' in src, flag
+        # every switch must be visible in the workflow: either set, or explicitly documented
+        assert flag in wf, f"{flag} is read by the builder but never mentioned in the workflow"
