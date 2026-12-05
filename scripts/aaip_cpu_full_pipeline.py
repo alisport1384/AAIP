@@ -613,8 +613,35 @@ def stage_eval(p: dict[str, Path], *, limit: int, buckets: str, port: int, stage
             *( ["--buckets", buckets] if buckets else [] ),
         ], check=False)
         report = out_dir / "golden_250_report.json"
-        if report.exists():
+        rep = None
+        if rc != 0:
+            # Cycle 65: run 47500711249 generated all 250 prompts, crashed while SCORING
+            # (ModuleNotFoundError: httpx), and the step still printed "release gate: PASS" by
+            # re-reading the previous run's 50-prompt report from the same directory. A non-zero
+            # eval exit is a failure, full stop - no report may be consulted after it.
+            log(
+                f"::error::the evaluator exited {rc}; refusing to read any report "
+                f"(a stale one from a previous run would fake a PASS)"
+            )
+            if enforce_gate and not os.environ.get("AAIP_ALLOW_GATE_FAILURE"):
+                raise SystemExit(
+                    f"❌ evaluation crashed (exit {rc}); the gate cannot be evaluated. "
+                    "Refusing to report success."
+                )
+        if rc == 0 and report.exists():
             rep = json.loads(report.read_text(encoding="utf-8"))
+            # and it must describe THIS run, not a leftover slice
+            # (`--ids` and `--buckets` legitimately score fewer items than `--limit`.)
+            _slice_is_partial = bool(ids) or bool(buckets)
+            if (
+                limit
+                and not _slice_is_partial
+                and int(rep.get("metrics", {}).get("total_evaluated") or 0) != int(limit)
+            ):
+                raise SystemExit(
+                    f"❌ report mismatch: asked for {limit} prompts but the report covers "
+                    f"{rep.get('metrics', {}).get('total_evaluated')} - stale artifact"
+                )
             m = rep["metrics"]
             log(
                 f"\n🎯 {stage}: overall={m['overall_pass_rate']:.0%} "
@@ -625,7 +652,7 @@ def stage_eval(p: dict[str, Path], *, limit: int, buckets: str, port: int, stage
             for b, s in rep["per_bucket"].items():
                 log(f"   - {b}: behavior {s['pass_rate']:.0%} / overall {s['overall_pass_rate']:.0%}")
         log(f"eval exit code: {rc}")
-        if report.exists():
+        if rep is not None:
             gate_ok = bool(rep.get("approved_for_release"))
             log(f"🚦 release gate: {'PASS' if gate_ok else 'BLOCKED'}")
             if enforce_gate and not gate_ok and not os.environ.get("AAIP_ALLOW_GATE_FAILURE"):

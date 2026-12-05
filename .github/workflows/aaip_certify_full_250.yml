@@ -41,8 +41,12 @@ jobs:
           set -euo pipefail
           python -m pip install --upgrade pip
           pip install --index-url https://download.pytorch.org/whl/cpu torch
+          # Cycle 65: the HTTP/runtime stack is imported lazily but the SCORER still reaches it
+          # (agent_loop -> web.adapters -> httpx). Without it, all 250 prompts were generated and
+          # then scoring died, the old 50-prompt report was re-read, and the job printed PASS.
           pip install "transformers>=4.46,<5" "datasets>=2.20,<4" "accelerate>=0.34,<2" "peft>=0.13,<0.19" \
-            sentencepiece safetensors huggingface_hub "gguf>=0.10" pyyaml numpy scipy python-dotenv tqdm
+            sentencepiece safetensors huggingface_hub "gguf>=0.10" pyyaml numpy scipy python-dotenv tqdm \
+            httpx pydantic sympy beautifulsoup4 lxml
           pip install -e .
 
       - name: Resolve the run to certify

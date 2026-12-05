@@ -1391,3 +1391,23 @@ def test_cycle64_eval_stage_builds_its_own_llama_server():
     gguf_part = src[src.index("def stage_gguf("):]
     gguf_part = gguf_part[: gguf_part.index("\ndef ")]
     assert 'ensure_llama_cpp_bins("llama-quantize", "llama-server")' in gguf_part
+
+
+def test_cycle65_a_crashed_eval_can_never_print_a_gate_verdict():
+    """Run 47500711249 (the first certification attempt): 250/250 prompts were generated, scoring
+    died with ModuleNotFoundError: httpx, the step exited 1 - and the pipeline still printed
+    "release gate: PASS" by reading the PREVIOUS run's 50-prompt report from the same directory.
+    A non-zero evaluator exit must abort before any report is consulted, and a report whose
+    total_evaluated differs from --limit must be rejected as stale."""
+    src = open("scripts/aaip_cpu_full_pipeline.py", encoding="utf-8").read()
+    seg = src[src.index("stage_eval("):]
+    seg = seg[: seg.index("def ", seg.index("finally:")) ] if "def " in seg[seg.index("finally:"):] else seg
+    assert "if rc != 0:" in seg
+    i_crash, i_read = seg.index("if rc != 0:"), seg.index("if rc == 0 and report.exists():")
+    assert i_crash < i_read, "the crash branch must be decided before the report is read"
+    assert "evaluation crashed" in seg
+    assert "report mismatch" in seg and "_slice_is_partial" in seg
+
+    cert = open(".github/workflows/aaip_certify_full_250.yml", encoding="utf-8").read()
+    for dep in ("httpx", "sympy", "beautifulsoup4", "lxml", "pydantic"):
+        assert dep in cert, f"certification job must install runtime dep {dep}"

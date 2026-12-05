@@ -939,6 +939,29 @@ TypeError: train() got unexpected keyword arguments: max_steps.
 - **تست‌ها:** **۱۹۵ پاس، ۲ اسکیپ**.
 - **وضعیت:** ✅ گیت ۵۰ پرامپتی روی runner واقعی **PASS** می‌شود. عدد رسمی certification (۲۵۰ پرامپت، وزن `simple_direct_guard` = ۲۵٪) در اجرای بعدی همین ورک‌فلو گزارش می‌شود؛ اگر `simple_direct_guard` صفر بماند، سقف overall ۷۵٪ است و عدد دقیقاً همان گزارش خواهد شد.
 
+## دوره ۶۵ — «PASS» کاذب در جاب certification: ارزیابی کرش کرد، گزارش ران قبلی خوانده شد
+
+- **تاریخ:** ۲۰۲۶-۱۲-۰۵ — اجرای **certification #۱** (`47500711249`, ۲۵ دقیقه, `success` ظاهری)
+- **شاهد واقعی در لاگ:**
+  ```
+  [AAIP-GOLDEN] scoring 250/250 prompts ...      ← هر ۲۵۰ تولید شد (تا 200/250 پیش رفت)
+  ModuleNotFoundError: No module named 'httpx'   ← در مرحلهٔ SCORING
+  ⚠️ command exited 1
+  🎯 phase6_core: overall=78% ... certified=False ← گزارش رانِ قبلی (۵۰ پرامپتی)!
+  🚦 release gate: PASS
+  ```
+  جاب **success** شد و «PASS» چاپ شد، در حالی که هیچ ۲۵۰تایی ارزیابی نشده بود.
+- **دو باگ مجزا:**
+  1. ورک‌فلوی جدید certification بسته‌های runtime (`httpx`, `pydantic`, `sympy`, `bs4`, `lxml`) را نصب نمی‌کرد؛ زنجیرهٔ ایمپورت در زمان **امتیازدهی** (`agent_loop → web.adapters → httpx`) لازم می‌شود، نه در زمان تولید.
+  2. `stage_eval` بعد از خروج غیرصفر ارزیاب، **همان مسیر گزارش را می‌خواند**؛ چون دایرکتوری خروجی با ران قبلی مشترک است، گزارش کهنه (۵۰ پرامپتی) دوباره خوانده و «PASS» چاپ شد.
+- **اصلاحات:**
+  1. همان بسته‌های runtime در ورک‌فلوی certification نصب می‌شوند (همان لیست `requirements-train.txt`).
+  2. `stage_eval`: اگر `rc != 0` ⇒ هیچ گزارشی خوانده نمی‌شود، `::error::` چاپ می‌شود و با `--enforce-gate` سیستم خارج می‌شود.
+  3. گزارش فقط وقتی پذیرفته می‌شود که `total_evaluated` با `--limit` بخواند (برای `--ids`/`--buckets` که عمداً بخشی از مجموعه‌اند، استثنا).
+- **دابل‌چک با مثال نقض (دستور دائمی):** `test_cycle65_a_crashed_eval_can_never_print_a_gate_verdict` ترتیب را قفل می‌کند (شاخهٔ کرش **قبل از** خواندن گزارش) و وجود هر پنج بستهٔ runtime را در ورک‌فلوی certification الزام می‌کند؛ آزمونِ «گزارش کهنه» با بررسی `_slice_is_partial` قفل شده است.
+- **تست‌ها:** **۱۹۶ پاس، ۲ اسکیپ**.
+- **درس ثبت‌شده:** «سبز شدن جاب» شاهد نیست؛ شاهد، عددِ چاپ‌شده با `total_evaluated` صحیح است.
+
 ## دوره ۳۸ — ریشهٔ قرمز شدن اجرای دوم: `ModuleNotFoundError: httpx` (اجرای `46705387441`)
 
 - **تاریخ:** ۲۰۲۶-۱۲-۰۱
