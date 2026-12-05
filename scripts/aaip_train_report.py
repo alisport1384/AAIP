@@ -32,12 +32,17 @@ def main() -> int:
         pass
 
     try:
-        from aaip.training.train_sft import build_training_arguments  # type: ignore
+        import importlib.util
 
-        trainer_path = "importable: aaip.training.train_sft"
-        del build_training_arguments
-    except Exception:
-        trainer_path = "aaip.training.train_sft NOT importable"
+        spec = importlib.util.find_spec("aaip.training.train_sft")
+        if spec is None:
+            raise ModuleNotFoundError("aaip.training.train_sft")
+        # Import for real: an importable module is the only claim worth making.
+        import aaip.training.train_sft as _trainer  # noqa: F401  # type: ignore
+
+        trainer_path = f"importable: {_trainer.__file__}"
+    except Exception as exc:  # pragma: no cover - depends on the runner
+        trainer_path = f"aaip.training.train_sft NOT importable ({type(exc).__name__})"
 
     trainable = bool(ptr == 8 and torch_ver != "missing")
     report = {

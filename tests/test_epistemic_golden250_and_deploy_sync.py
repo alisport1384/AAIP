@@ -1477,3 +1477,16 @@ def test_train_report_is_honest_about_32bit_vs_training():
     wf = open(".github/workflows/aaip_armv7_build.yml", encoding="utf-8").read()
     assert "aaip_train_report.py" in wf
     assert 'rep["trainable_here"] is True' in wf
+
+
+def test_editable_install_actually_exposes_the_aaip_package():
+    """`pip install -e .` silently produced a wheel without `aaip/` on the CI runner
+    ("No module named 'aaip'" after a successful install). setuptools auto-discovery skipped the
+    namespace; the fix is an explicit include, and this test pins it so it cannot regress."""
+    import tomllib
+
+    cfg = tomllib.load(open("pyproject.toml", "rb"))
+    find = cfg["tool"]["setuptools"]["packages"]["find"]
+    assert find["where"] == ["src"]
+    assert "aaip*" in find["include"]
+    assert find.get("namespaces") is True

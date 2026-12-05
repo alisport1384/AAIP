@@ -93,7 +93,10 @@ jobs:
           pip install -q --index-url https://download.pytorch.org/whl/cpu torch
           pip install -q "transformers>=4.46,<5" "datasets>=2.20,<4" "accelerate>=0.34,<2" \
             peft pyyaml numpy scipy tqdm python-dotenv sentencepiece safetensors huggingface_hub
+          # setuptools namespace discovery was silently dropping `aaip/` from the wheel
+          # ("No module named 'aaip'" right after a successful install); verify the import here.
           pip install -q -e .
+          python -c "import aaip, aaip.training.train_sft; print('✅ aaip importable:', aaip.__file__)"
           python scripts/aaip_train_report.py | tee /tmp/train_report.json
           STATUS=${PIPESTATUS[0]}
           python - <<'PY'
@@ -102,7 +105,7 @@ jobs:
           assert rep["pointer_bits"] == 64, rep
           assert rep["torch"] != "missing", rep
           assert rep["trainable_here"] is True, rep
-          assert rep["trainer"].startswith("importable"), rep
+          assert rep["trainer"].startswith("importable:"), rep, rep
           print("✅ training capability verified on a 64-bit host:", rep["trainer"], rep["torch"])
           PY
           if [ "${STATUS}" != "0" ]; then

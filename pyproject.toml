@@ -28,8 +28,13 @@ dev = [
     "pytest>=8.0",
 ]
 
+# Explicit package list: the namespace `aaip` has no checked-in top-level __init__ on every
+# build path, and auto-discovery silently skipped it on the CI runner ("No module named 'aaip'"
+# after `pip install -e .`). Listing the subpackages makes the editable install deterministic.
 [tool.setuptools.packages.find]
 where = ["src"]
+include = ["aaip*"]
+namespaces = true
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]
