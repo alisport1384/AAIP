@@ -42,7 +42,9 @@ jobs:
           command -v qemu-arm-static || command -v qemu-arm || {
             echo "::error::no qemu-arm available - cannot PROVE the 32-bit binary runs"; exit 1; }
           arm-linux-gnueabihf-gcc --version | head -1
-          qemu-arm-static --version | head -1
+          # Cycle 69b: the runner installs `qemu-arm` (not `qemu-arm-static`), and this verbose
+          # line used to fail the step unconditionally after everything had already installed.
+          (qemu-arm --version || qemu-arm-static --version) | head -1
 
       - name: Cross-build armv7 and prove it runs (32-bit ABI)
         env:
