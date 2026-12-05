@@ -1731,6 +1731,25 @@ def build_synthetic_tool_routing_rows(*, copies_per_item: int = 3) -> list[dict[
     return rows
 
 
+def _mirror_with_think() -> bool:
+    """Cycle 68 A/B: does a no-call row need a visible `<think>` at all?
+
+    Run #24 (the green configuration) had 86 negative rows, all of them opening with a unique
+    `<think>` sentence; on the 250-prompt certification every `simple_direct_guard` failure still
+    emitted the TOOL plan instead. Search evidence points the other way for a 0.5B model:
+    (a) Giga's leak post: a FIXED thought sentence behaves exactly like prompt-injection and is
+        why the model parrots it; the cure was preference data, not SFT on clean text;
+    (b) `arxiv 2601.01624`: prefix sentences become high-gradient "alignment anchors", and an
+        intermediate inclusion ratio beats 100% - constant-per-family prefixes are the failure
+        mode, not the mechanism;
+    (c) dev.to "thought field": variation in the reasoning prefix is what breaks the
+        repeat-the-last-thing pattern; below ~2.6B a sentence cannot enforce behaviour.
+    So this switch emits the mirror rows as the plain answer ONLY (like the stock model's shape
+    for "سلام"), kept OFF by default so main stays on the certified recipe.
+    """
+    return os.environ.get("AAIP_MIRROR_NO_THINK", "0") not in ("0", "", "false", "False")
+
+
 def build_direct_answer_mirror_rows(*, repeats: int = 1) -> list[dict[str, Any]]:
     """Rows shaped exactly like the ten live `simple_direct_guard` prompt types (cycle 59)."""
     rows: list[dict[str, Any]] = []
@@ -1747,10 +1766,14 @@ def build_direct_answer_mirror_rows(*, repeats: int = 1) -> list[dict[str, Any]]
                         {"role": "user", "content": prompt + _serving_suffix_text()},
                         {
                             "role": "assistant",
-                            "content": "<think>\n"
-                            + _DIRECT_PLAN_TEMPLATES[i % len(_DIRECT_PLAN_TEMPLATES)]
-                            + "\n</think>\n"
-                            + answer,
+                            "content": (
+                                answer
+                                if _mirror_with_think()
+                                else "<think>\n"
+                                + _DIRECT_PLAN_TEMPLATES[i % len(_DIRECT_PLAN_TEMPLATES)]
+                                + "\n</think>\n"
+                                + answer
+                            ),
                         },
                     ],
                 }

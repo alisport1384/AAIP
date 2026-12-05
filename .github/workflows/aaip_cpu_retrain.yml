@@ -36,6 +36,16 @@ jobs:
     env:
       # Job-level env: available to every step (and to `if:` expressions).
       HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      # Cycle 68 A/B (branch exp/negative-shape only): the 28 mirror rows shaped like the live
+      # `simple_direct_guard` types are emitted as the PLAIN ANSWER (no <think>), while every
+      # no-call row of the general negative family keeps its unique <think>. ONE variable vs. the
+      # certified recipe. Evidence: rebuilding 1b4de6e vs dd35bb0 shows the 86 negative rows are
+      # byte-identical, so this family's shape has never been varied in a green run.
+      AAIP_MIRROR_NO_THINK: "1"
+      # AAIP_SERVING_SUFFIX stays OFF on purpose: run #22 measured the parity suffix collapsing
+      # the gate (overall 64% -> 34%), and AAIP_CALL_ONLY_ROUTING stays OFF too (run #29: 50%).
+      AAIP_SERVING_SUFFIX: "0"
+      AAIP_CALL_ONLY_ROUTING: "0"
       OMP_NUM_THREADS: "4"
       MKL_NUM_THREADS: "4"
       HF_HUB_DISABLE_TELEMETRY: "1"

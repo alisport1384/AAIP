@@ -1411,3 +1411,29 @@ def test_cycle65_a_crashed_eval_can_never_print_a_gate_verdict():
     cert = open(".github/workflows/aaip_certify_full_250.yml", encoding="utf-8").read()
     for dep in ("httpx", "sympy", "beautifulsoup4", "lxml", "pydantic"):
         assert dep in cert, f"certification job must install runtime dep {dep}"
+
+
+def test_cycle68_mirror_rows_switch_is_off_by_default_and_wired(monkeypatch):
+    """Cycle 68 A/B: the 28 mirror rows may be emitted without `<think>`.
+
+    Provenance: cycle 60's code comment claimed run #23 changed TWO variables; rebuilding both
+    commits shows the 86 negative rows are byte-identical and only the routing plan differs
+    (178 unique vs 1). So the negative-row shape has never been varied in a green run - this is
+    the one untested lever. It must stay OFF unless the workflow asks for it.
+    """
+    from aaip.data.epistemic_dataset_builder import build_direct_answer_mirror_rows
+
+    monkeypatch.delenv("AAIP_MIRROR_NO_THINK", raising=False)
+    default_rows = build_direct_answer_mirror_rows(repeats=1)
+    assert default_rows and all("<think>" in r["messages"][-1]["content"] for r in default_rows)
+
+    monkeypatch.setenv("AAIP_MIRROR_NO_THINK", "1")
+    plain = build_direct_answer_mirror_rows(repeats=1)
+    assert len(plain) == len(default_rows)
+    for r in plain:
+        body = r["messages"][-1]["content"]
+        assert "<think>" not in body and "<tool_call>" not in body, body[:80]
+        assert body.strip(), "a plain answer row must still say something"
+
+    wf = open(".github/workflows/aaip_cpu_retrain.yml", encoding="utf-8").read()
+    assert "AAIP_MIRROR_NO_THINK" in wf
