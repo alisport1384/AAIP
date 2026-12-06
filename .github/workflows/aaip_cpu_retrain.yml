@@ -105,6 +105,11 @@ jobs:
         if: inputs.stage == 'a'
         run: |
           set -euo pipefail
+          # Install the repo first: `python -m aaip...` needs the package (run 47708312542 failed
+          # with ModuleNotFoundError: No module named 'aaip' - the cycle-69 packaging fix makes
+          # this install deterministic, but the install itself was never in this workflow).
+          pip install -q -e .
+          python -c "import aaip; print('aaip importable:', aaip.__file__)"
           python scripts/aaip_build_persian_replay.py --limit 20000   # provenance + measured drops
           python -m aaip.training.prepare_phase1_data --config configs/phase1_persian_thinking.yaml \
             --output-dir outputs/phase1_fa_sft_v2 --use-hf-tokenizer $( \
