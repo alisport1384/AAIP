@@ -68,8 +68,14 @@ SYSTEM_FA = (
 # Qwen2.5's own bilingual template (as shipped in tokenizer_config.json).
 SYSTEM_AR = "أنت مساعد مفيد ومحترم. ستجيب على أسئلة المستخدم بدقة وأمانة."
 
-TARGET_TASKS = {"conversation", "instruction", "qa", "reasoning", "tool_calling", "finance_qa",
+TARGET_TASKS = {"conversation", "instruction", "qa", "reasoning", "finance_qa",
                 "systemchat", "math", "coding"}
+# Run #31 evidence: the upstream `tool_calling` rows (and any row that already contains a
+# tool call) teach a FOREIGN format - the smoke gate came back with tool_contract_valid 0.92
+# and simple_direct_guard 0% because the model learned to emit a call for every prompt and to
+# emit malformed calls. AAIP's tool contract is taught exclusively by the 178 synthetic
+# routing rows in the Phase-5 builder; the replay is for Persian fluency, nothing else.
+TOOL_MARKERS = ("<tool_call>", "web_search(", "kb_query(", "read_webpage(", "ask_user(")
 
 
 def log(msg: str) -> None:
@@ -130,6 +136,7 @@ def build(rows: Iterable[dict[str, Any]], *, max_rows: int, min_fa_ratio: float)
             dropped["qc_flag:" + ",".join(sorted(map(str, flags)))] += 1
             continue
 
+        task = str(row.get("task") or "unknown")
         msgs = row.get("messages") or []
         norm: list[dict[str, str]] = []
         for m in msgs:
@@ -155,13 +162,15 @@ def build(rows: Iterable[dict[str, Any]], *, max_rows: int, min_fa_ratio: float)
         if asst.count("<think>") != asst.count("</think>"):
             dropped["think_imbalance"] += 1
             continue
+        if task == "tool_calling" or any(mk in asst for mk in TOOL_MARKERS):
+            dropped["foreign_tool_format"] += 1
+            continue
         ratio = prose_ratio(asst)
         ratios.append(ratio)
         if ratio < min_fa_ratio:
             dropped["not_persian"] += 1
             continue
 
-        task = str(row.get("task") or "unknown")
         if task not in TARGET_TASKS:
             dropped["off_task:" + task] += 1
             continue

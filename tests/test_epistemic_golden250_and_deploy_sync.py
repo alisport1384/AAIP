@@ -1575,3 +1575,37 @@ def test_replay_ratio_is_measured_on_prose_not_on_code():
     )
     assert mod.prose_ratio(answer) > 0.80
     assert mod.prose_ratio("The result is 5.4 N and the acceleration is 1.8 m/s^2.") < 0.10
+
+
+def test_replay_drops_foreign_tool_calls():
+    """Run #31 measured the damage: upstream tool_calling rows taught a foreign contract
+    (tool_contract_valid 0.92, simple_direct_guard 0%). The replay must never carry them -
+    AAIP's tool format is taught only by the synthetic routing rows."""
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location(
+        "replay_builder3", Path("scripts/aaip_build_persian_replay.py")
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    keep = {
+        "task": "qa",
+        "qc_flags": [],
+        "messages": [
+            {"role": "user", "content": "تهران کجاست؟"},
+            {"role": "assistant", "content": "تهران پایتخت ایران است."},
+        ],
+    }
+    tool_task = dict(keep, task="tool_calling")
+    inline_call = dict(
+        keep,
+        messages=[
+            keep["messages"][0],
+            {"role": "assistant", "content": 'می‌گردم و نتیجه را می‌آورم <tool_call>{"name": "web_search"}</tool_call>'},
+        ],
+    )
+    kept, report = mod.build([keep, tool_task, inline_call], max_rows=10, min_fa_ratio=0.35)
+    assert len(kept) == 1, report
+    assert report["dropped"].get("foreign_tool_format") == 2, report
