@@ -25,6 +25,16 @@ on:
         type: boolean
         required: false
         default: false
+      stage:
+        description: "a = Phase-1 Persian SFT only (source swap under test). all = full pipeline."
+        required: false
+        type: choice
+        options: ["all", "a"]
+        default: "all"
+      phase1_max_rows:
+        description: "Phase-1 SFT row cap (0 = every row of the source)"
+        required: false
+        default: "0"
 
 jobs:
   retrain:
