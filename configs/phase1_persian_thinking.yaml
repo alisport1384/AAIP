@@ -21,29 +21,12 @@ model:
 data:
   # Primary v1.0 dataset (fast iteration on free T4 / Kaggle GPU)
   # Note: tiny-persian-sft-15k uses a single HF subset "default" and filters by column "config".
+  # Cycle 70: the tiny 15k source is REPLACED by the audited 84.6k professional dataset.
+  # Measured (docs/CYCLE58-REPORT-fa.md §21): 84.6k rows, native Persian, already QC-flagged
+  # upstream, tasks conversation/instruction/qa/reasoning/tool_calling, 2..25 turns.
+  # A single source is kept on purpose: 100K-scale mixing belongs to Phase 5
+  # (scripts/aaip_build_persian_replay.py), not to the Phase-1 fluency pass.
   sources:
-    - name: "tiny_persian_sft_15k_fa"
-      hf_id: "amiralifirouzi/tiny-persian-sft-15k"
-      hf_subset: "default"
-      split: "train"
-      config_column: "config"
-      config_value: "fa"
-      language: "fa"
-      max_samples: 12000
-      enabled: true
-
-    - name: "tiny_persian_sft_15k_replay"
-      hf_id: "amiralifirouzi/tiny-persian-sft-15k"
-      hf_subset: "default"
-      split: "train"
-      config_column: "config"
-      config_value: "fa_replay"
-      language: "en"
-      # Keep ~20% replay to prevent catastrophic forgetting on 0.5B
-      max_samples: 2500
-      enabled: true
-
-    # Optional v1.1 scale-up source (uses separate HF BuilderConfigs: "fa" and "fa_replay")
     - name: "persian_sft_102k_fa"
       hf_id: "amiralifirouzi/Persian-SFT-102K"
       hf_subset: "fa"
@@ -51,8 +34,8 @@ data:
       config_column: null
       config_value: null
       language: "fa"
-      max_samples: 45000
-      enabled: false
+      max_samples: 60000
+      enabled: true
 
   cleaning:
     normalize_persian: true

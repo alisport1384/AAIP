@@ -340,14 +340,13 @@ def test_phase1_yaml_config_and_benchmark_integrity() -> None:
     assert set(cfg["model"]["export_dtypes"]) == {"bfloat16", "float16"}
     assert cfg["training"]["response_only_loss"] is True
 
-    # Verify tiny-persian-sft-15k uses hf_subset="default" + config_column="config"
-    tiny_sources = [
-        s for s in cfg["data"]["sources"] if s["hf_id"] == "amiralifirouzi/tiny-persian-sft-15k"
-    ]
-    assert len(tiny_sources) == 2
-    for src in tiny_sources:
-        assert src["hf_subset"] == "default"
-        assert src["config_column"] == "config"
+    # Cycle 70: the voice/v1 source (tiny-persian-sft-15k, 15k rows, opaque licence) was
+    # replaced by the audited 84.6k professional dataset, addressed by BuilderConfig "fa".
+    fa_sources = [s for s in cfg["data"]["sources"] if s["hf_id"] == "amiralifirouzi/Persian-SFT-102K"]
+    assert len(fa_sources) == 1
+    assert fa_sources[0]["hf_subset"] == "fa"
+    assert fa_sources[0]["config_column"] is None
+    assert "tiny-persian-sft-15k" not in {s["hf_id"] for s in cfg["data"]["sources"]}
 
     bench_path = REPO_ROOT / "eval" / "phase1_persian_thinking_benchmark.jsonl"
     assert bench_path.exists()

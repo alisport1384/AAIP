@@ -1431,7 +1431,10 @@ def test_armv7_script_pins_the_flags_that_actually_make_an_armv7_build():
     assert 'grep -q "ELF 32-bit"' in sh
     assert "armv7l" in sh and "armv7_receipt.json" in sh
 
-    wf = open(".github/workflows/aaip_armv7_build.yml", encoding="utf-8").read()
+    from pathlib import Path as _P
+
+    _root = _P(__file__).resolve().parents[1]
+    wf = (_root / ".github/workflows/aaip_armv7_build.yml").read_text(encoding="utf-8")
     assert "qemu-user-static" in wf and "gcc-arm-linux-gnueabihf" in wf
     assert "aaip_build_armv7.sh" in wf
     assert "ELF 32-bit" in wf, "CI must assert the ELF class of every artifact"
@@ -1463,8 +1466,11 @@ def test_train_report_is_honest_about_32bit_vs_training():
     import subprocess
     import sys
 
+    from pathlib import Path as _P
+
+    _root = _P(__file__).resolve().parents[1]
     out = subprocess.run(
-        [sys.executable, "scripts/aaip_train_report.py"], capture_output=True, text=True
+        [sys.executable, str(_root / "scripts/aaip_train_report.py")], capture_output=True, text=True
     )
     rep = json.loads(out.stdout)
     assert rep["pointer_bits"] in (32, 64)
@@ -1474,7 +1480,10 @@ def test_train_report_is_honest_about_32bit_vs_training():
     assert out.returncode in (0, 3)
     assert (out.returncode == 0) == bool(rep["trainable_here"])
 
-    wf = open(".github/workflows/aaip_armv7_build.yml", encoding="utf-8").read()
+    from pathlib import Path as _P
+
+    _root = _P(__file__).resolve().parents[1]
+    wf = (_root / ".github/workflows/aaip_armv7_build.yml").read_text(encoding="utf-8")
     assert "aaip_train_report.py" in wf
     assert 'rep["trainable_here"] is True' in wf
 
@@ -1485,8 +1494,84 @@ def test_editable_install_actually_exposes_the_aaip_package():
     namespace; the fix is an explicit include, and this test pins it so it cannot regress."""
     import tomllib
 
-    cfg = tomllib.load(open("pyproject.toml", "rb"))
+    from pathlib import Path as _P
+
+    cfg = tomllib.load(open(_P(__file__).resolve().parents[1] / "pyproject.toml", "rb"))
     find = cfg["tool"]["setuptools"]["packages"]["find"]
     assert find["where"] == ["src"]
     assert "aaip*" in find["include"]
     assert find.get("namespaces") is True
+
+
+def test_phase1_source_is_the_audited_102k_dataset_not_the_tiny_one():
+    """Cycle 70: the user asked for a larger professional Persian source. Pin the swap so a
+    silent revert to the 15k toy dataset cannot happen."""
+    import yaml
+
+    cfg = yaml.safe_load(open("configs/phase1_persian_thinking.yaml", encoding="utf-8"))
+    sources = [s for s in cfg["data"]["sources"] if s.get("enabled")]
+    assert len(sources) == 1, sources
+    src = sources[0]
+    assert src["hf_id"] == "amiralifirouzi/Persian-SFT-102K"
+    assert src["hf_subset"] == "fa"
+    assert src["max_samples"] >= 50000
+    ids = " ".join(str(s.get("hf_id")) for s in cfg["data"]["sources"])
+    assert "tiny-persian-sft-15k" not in ids
+
+
+def test_replay_builder_enforces_the_filters_it_claims():
+    """The replay builder is the only thing standing between raw community data and training:
+    QC flags, shape, CJK, think-tag balance, and the Persian ratio must all actually drop rows."""
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location(
+        "replay_builder", Path("scripts/aaip_build_persian_replay.py")
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    good = {
+        "task": "qa",
+        "qc_flags": [],
+        "messages": [
+            {"role": "user", "content": "پایتخت ایران کجاست؟"},
+            {"role": "assistant", "content": "پایتخت ایران تهران است."},
+        ],
+    }
+    flagged = dict(good, qc_flags=["contamination_permmlu"])
+    cjk = dict(good, messages=[good["messages"][0], {"role": "assistant", "content": "答案是 تهران"}])
+    think = dict(good, messages=[good["messages"][0], {"role": "assistant", "content": "<think>نیمه"}])
+    english = dict(good, messages=[good["messages"][0], {"role": "assistant", "content": "Tehran is the capital city of Iran."}])
+    same_role = dict(good, messages=[good["messages"][0], good["messages"][0]])
+
+    kept, report = mod.build(
+        [good, flagged, cjk, think, english, same_role], max_rows=100, min_fa_ratio=0.35
+    )
+    assert report["seen"] == 6
+    assert len(kept) == 1, report
+    assert sum(report["dropped"].values()) == 5, report
+    # the surviving row gets a system prompt and keeps the Persian template
+    assert kept[0]["messages"][0]["role"] == "system"
+    assert report["per_language"] == {"fa": 1}
+
+
+def test_replay_ratio_is_measured_on_prose_not_on_code():
+    """A native Persian maths/coding answer must not be classified as 'bilingual' just because
+    it contains code fences and English identifiers."""
+    import importlib.util
+    from pathlib import Path
+
+    spec = importlib.util.spec_from_file_location(
+        "replay_builder2", Path("scripts/aaip_build_persian_replay.py")
+    )
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+
+    answer = (
+        "برای محاسبهٔ نیروی برآیند ابتدا مؤلفه‌ها را جمع می‌کنیم.\n"
+        "```python\nresult = math.sqrt(25 + 4)  # newton\n```\n"
+        "بنابراین مقدار نیرو حدود ۵.۴ نیوتن و شتاب ۱.۸ متر بر مجذور ثانیه است."
+    )
+    assert mod.prose_ratio(answer) > 0.80
+    assert mod.prose_ratio("The result is 5.4 N and the acceleration is 1.8 m/s^2.") < 0.10
