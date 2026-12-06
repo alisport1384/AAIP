@@ -133,15 +133,7 @@ jobs:
               --buckets simple_direct_guard --port 8083 --model-path "${CONTROL}" \
               --out-name control_sd \
               || echo "::warning::control probe on simple_direct_guard failed"
-            python - <<'PY' || true
-          import json, glob
-          fs = glob.glob("outputs/AAIP_Epistemic_CPU_v2/eval_control_sd/golden_250_report.json")
-          if fs:
-              r = json.load(open(fs[0], encoding="utf-8"))
-              b = (r.get("buckets") or {}).get("simple_direct_guard") or {}
-              print(f"🧪 CONTROL(phase6 core base) simple_direct_guard: "
-                    f"bucket_pass={b.get('pass_rate')} overall_pass={b.get('overall_pass_rate')}")
-          PY
+            python -c "import glob,json;fs=glob.glob('outputs/AAIP_Epistemic_CPU_v2/eval_control_sd/golden_250_report.json');b=((json.load(open(fs[0],encoding='utf-8')).get('buckets') or {}).get('simple_direct_guard') or {}) if fs else {};print('CONTROL base simple_direct_guard pass=', b.get('pass_rate') if fs else 'GGUF unavailable')" || true
           else
             echo "::warning::control GGUF unavailable - baseline unknown"
           fi

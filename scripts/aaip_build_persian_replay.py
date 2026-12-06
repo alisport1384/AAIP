@@ -165,10 +165,43 @@ def build(rows: Iterable[dict[str, Any]], *, max_rows: int, min_fa_ratio: float)
         if task == "tool_calling" or any(mk in asst for mk in TOOL_MARKERS):
             dropped["foreign_tool_format"] += 1
             continue
+        # Cycle 70b root cause (measured in runs #31/#32/#33, not guessed):
+        # the replay answers were keeping the dataset's own meta-commentary template
+        #   "برای پاسخ دقیق و مستند، ابزار مناسب را فراخوانی می‌کنم."
+        # Because a 0.5B model copies the most frequent sentence it has seen, the eval came back
+        # with that exact line on greetings (simple_direct_guard 20%) and, once sampling entered a
+        # repetition loop, the same line was echoed verbatim - reported as no_repetition_loop 0.90
+        # and tool_contract_valid 0.90. A tool-announcement sentence in a NON-tool row is
+        # contradictory supervision: the row says "do not call a tool", the text says "I will".
+        TOOL_ANNOUNCEMENTS = (
+            "ابزار مناسب را فراخوانی",
+            "ابزار مناسب را صدا",
+            "به ابزار مراجعه",
+            "از ابزار استفاده می‌کنم",
+            "ابزار مورد نیاز را",
+        )
+        if not any(mk in asst for mk in TOOL_MARKERS):
+            announcements = sum(asst.count(a) for a in TOOL_ANNOUNCEMENTS)
+            if announcements:
+                dropped["tool_announcement_in_non_tool_row"] += 1
+                continue
+        if asst.count("<think>") > 1:
+            # two think blocks in one answer = the model later emits <think> twice and never
+            # closes the second one (eval: think_balanced false, no_rep_loop false)
+            dropped["multiple_think_blocks"] += 1
+            continue
+
         ratio = prose_ratio(asst)
         ratios.append(ratio)
         if ratio < min_fa_ratio:
             dropped["not_persian"] += 1
+            continue
+
+        # A single answer must not repeat a 24-char tail three times: that is the seed of the
+        # eval's `no_repetition_loop` failures.
+        tail = asst[-24:]
+        if len(asst) > 120 and tail and asst.count(tail) >= 3:
+            dropped["repetition_loop"] += 1
             continue
 
         if task not in TARGET_TASKS:

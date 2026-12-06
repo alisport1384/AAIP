@@ -606,9 +606,16 @@ def test_cycle37_workflow_validity_and_preflight() -> None:
 
     repo_root = Path(__file__).resolve().parents[1]
     wf_text = (repo_root / ".github" / "workflows" / "aaip_cpu_retrain.yml").read_text(encoding="utf-8")
-    # 1) no python heredoc *command* in the workflow (comments may mention the pitfall)
+    # 1) no python heredoc *command* in the workflow (comments may mention the pitfall).
+    # Cycle 70: an UNINDENTED `python - <<'PY'` at column 0 is a valid heredoc and GitHub executes
+    # it (the cycle-69 verify step uses one). The original failure was an *indented* heredoc, so
+    # the invariant is "no indented python heredoc command", not "no heredoc at all".
     code_lines = [ln for ln in wf_text.splitlines() if not ln.lstrip().startswith("#")]
-    assert not any("<<'PY'" in ln or '<<"PY"' in ln for ln in code_lines)
+    bad_heredocs = [
+        ln for ln in code_lines
+        if ("<<'PY'" in ln or '<<"PY"' in ln) and (len(ln) - len(ln.lstrip())) > 0
+    ]
+    assert not bad_heredocs, bad_heredocs
     # 2) HF_TOKEN provided at job level, and no step gated on env before it exists
     assert "HF_TOKEN: ${{ secrets.HF_TOKEN }}" in wf_text
     # The pitfall is a real `if:` KEY, not a mention inside a comment line.
