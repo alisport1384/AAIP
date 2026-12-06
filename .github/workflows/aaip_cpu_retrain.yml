@@ -121,8 +121,35 @@ jobs:
           AAIP_GATE_SUBSET_ACCEPTS_UNCERTIFIED: "1"
         run: |
           set -uo pipefail
+          # Cycle 70: measure the CONTROL first. Run #33 (47639380343) showed
+          # simple_direct_guard 0% while the base model was never probed on a greeting, so the
+          # two possible causes ("the data taught over-calling" vs "the probe over-calls") were
+          # indistinguishable. The stock Qwen GGUF is the training base whenever no phase-1
+          # model is available, so this is a true baseline.
+          python scripts/aaip_fetch_control_gguf.py || true
+          CONTROL="${PWD}/outputs/AAIP_Epistemic_CPU_v2/base_control_qwen2.5-0.5b-instruct-q4_k_m.gguf"
+          if [ -f "${CONTROL}" ]; then
+            python scripts/aaip_cpu_full_pipeline.py --stage eval --limit 10 \
+              --buckets simple_direct_guard --port 8083 --model-path "${CONTROL}" \
+              --out-name control_sd \
+              || echo "::warning::control probe on simple_direct_guard failed"
+            python - <<'PY' || true
+          import json, glob
+          fs = glob.glob("outputs/AAIP_Epistemic_CPU_v2/eval_control_sd/golden_250_report.json")
+          if fs:
+              r = json.load(open(fs[0], encoding="utf-8"))
+              b = (r.get("buckets") or {}).get("simple_direct_guard") or {}
+              print(f"🧪 CONTROL(phase6 core base) simple_direct_guard: "
+                    f"bucket_pass={b.get('pass_rate')} overall_pass={b.get('overall_pass_rate')}")
+          PY
+          else
+            echo "::warning::control GGUF unavailable - baseline unknown"
+          fi
+
+          # The failing bucket from run #33 is included in the smoke set now, so a regression
+          # there is caught in 4 minutes instead of at minute 150.
           python scripts/aaip_cpu_full_pipeline.py --stage eval \
-            --ids g250-mb-01,g250-mb-02,g250-mb-06,g250-mb-07,g250-mb-17 \
+            --ids g250-mb-01,g250-mb-02,g250-mb-06,g250-mb-07,g250-mb-17,g250-sd-01,g250-sd-05,g250-sd-09 \
             --port 8084 --no-cache --out-name smoke --enforce-gate
 
       - name: Golden-250 release gate (real 32-bit llama-server)
@@ -148,12 +175,6 @@ jobs:
             python scripts/aaip_cpu_full_pipeline.py --stage eval --limit 10 \
               --buckets multi_engine_and_bash --port 8083 --model-path "${CONTROL}" --out-name control \
               || echo "::warning::base-model control failed the routing probe (probe may be broken)"
-            # Cycle 70: the control now covers simple_direct_guard too. Without it we cannot tell
-            # "the new Persian dataset made the model over-think greetings" from "our probe
-            # over-fetches on greetings". Measured base-model answer decides which.
-            python scripts/aaip_cpu_full_pipeline.py --stage eval --limit 10 \
-              --buckets simple_direct_guard --port 8084 --model-path "${CONTROL}" --out-name control_sd \
-              || echo "::warning::base-model control failed the direct-greeting probe"
           else
             echo "::warning::base-model control GGUF unavailable - skipping the control probe"
           fi
