@@ -148,6 +148,12 @@ jobs:
             python scripts/aaip_cpu_full_pipeline.py --stage eval --limit 10 \
               --buckets multi_engine_and_bash --port 8083 --model-path "${CONTROL}" --out-name control \
               || echo "::warning::base-model control failed the routing probe (probe may be broken)"
+            # Cycle 70: the control now covers simple_direct_guard too. Without it we cannot tell
+            # "the new Persian dataset made the model over-think greetings" from "our probe
+            # over-fetches on greetings". Measured base-model answer decides which.
+            python scripts/aaip_cpu_full_pipeline.py --stage eval --limit 10 \
+              --buckets simple_direct_guard --port 8084 --model-path "${CONTROL}" --out-name control_sd \
+              || echo "::warning::base-model control failed the direct-greeting probe"
           else
             echo "::warning::base-model control GGUF unavailable - skipping the control probe"
           fi
