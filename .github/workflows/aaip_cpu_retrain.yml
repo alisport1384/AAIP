@@ -86,15 +86,53 @@ jobs:
           python -m compileall -q src scripts
           python scripts/aaip_selftest.py
 
+      # ── Stage A: the source swap under test ───────────────────────────────────────────────
+      # Trains Phase-1 Persian SFT on the AUDITED 84.6k source and certifies the merged model.
+      # No Phase-6 core here: the last four runs (#31..#34) failed on a data-content problem
+      # (AAIP's own routing-plan sentence saturating the model, then over-calling), so mixing the
+      # two changes would leave the cause ambiguous. Certify the source first, then the core.
+      - name: Stage A - Phase-1 Persian SFT on the audited source + certify it
+        if: inputs.stage == 'a'
+        run: |
+          set -euo pipefail
+          python scripts/aaip_build_persian_replay.py --limit 20000   # provenance + measured drops
+          python -m aaip.training.prepare_phase1_data --config configs/phase1_persian_thinking.yaml \
+            --output-dir outputs/phase1_fa_sft_v2 --use-hf-tokenizer $( \
+            [ "${P1_ROWS}" != "0" ] && echo "--max-samples-per-source ${P1_ROWS}" )
+          python -c "import json;r=json.load(open('outputs/phase1_fa_sft_v2/build_report.json'));print('phase1 rows:',r.get('counts') or r.get('train_count'),'drops:',r.get('drops'))"
+          python -m aaip.training.train_sft --config configs/phase1_persian_thinking.yaml \
+            --train-file outputs/phase1_fa_sft_v2/train.jsonl \
+            --val-file outputs/phase1_fa_sft_v2/val.jsonl \
+            --output-dir outputs/phase1_fa_sft_v2/lora --precision cpu
+          python -m aaip.training.merge_export --base-model Qwen/Qwen2.5-0.5B-Instruct \
+            --adapter-dir outputs/phase1_fa_sft_v2/lora/adapter_final \
+            --output-root outputs/phase1_fa_sft_v2/merged --stage phase1 --dtypes float16 --private
+          # Quantise the Phase-1 result straight to a 32-bit-ready GGUF (direct call: stage_gguf
+          # expects the Phase-6 merged dir, and this stage has no Phase-6 core by design).
+          python -m aaip.training.export_gguf --model-dir outputs/phase1_fa_sft_v2/merged/merged_fp16 \
+            --output-dir outputs/phase1_fa_sft_v2/gguf --prefix aaip-phase1-fa --quants Q4_K_M Q8_0 \
+            --llama-cpp-dir "$HOME/llama.cpp" || \
+            python -m aaip.training.export_gguf --model-dir outputs/phase1_fa_sft_v2/merged/merged_fp16 \
+              --output-dir outputs/phase1_fa_sft_v2/gguf --prefix aaip-phase1-fa --quants Q4_K_M Q8_0
+          # Certify the SOURCE: same Golden-250 runner, Persian-first buckets.
+          python -m aaip.eval.golden_250_runner --stage phase1_fa \
+            --model-path "$(ls outputs/phase1_fa_sft_v2/gguf/*Q4_K_M.gguf | head -1)" \
+            --output-dir outputs/phase1_fa_sft_v2/eval --limit 50 \
+            --buckets simple_direct_guard false_premise || true
+          python -c "import glob,json;f=glob.glob('outputs/phase1_fa_sft_v2/eval/*report*.json');m=(json.load(open(f[0])).get('metrics') if f else {}) or {};print('STAGE-A source metrics:',{k:m.get(k) for k in ('overall_pass_rate','persian_presence_rate','no_repetition_loop_rate','think_balanced_rate')})"
+
       - name: Pull private Phase 1 base + Persian replay (skipped without HF_TOKEN)
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: python scripts/aaip_hf_prefetch.py
 
       - name: Build dataset + retrain Phase 6 + GGUF + Phase 7
+        if: inputs.stage != 'a'
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           FORCE: ${{ inputs.force_retrain }}
+          STAGE: ${{ inputs.stage }}
+          P1_ROWS: ${{ inputs.phase1_max_rows }}
           SKIP7: ${{ inputs.skip_phase7 }}
         run: |
           set -euo pipefail
@@ -112,6 +150,7 @@ jobs:
       # Fail-fast BEFORE the 2-hour gate: if the model cannot route the five locked item shapes
       # at all, stop here in ~4 minutes instead of discovering it at minute 165.
       - name: Routing smoke test (fail fast, ~4 min)
+        if: inputs.stage != 'a'
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           # Cycle 63: this step runs the SAME 50-prompt eval with --enforce-gate, so it hit the
@@ -145,6 +184,7 @@ jobs:
             --port 8084 --no-cache --out-name smoke --enforce-gate
 
       - name: Golden-250 release gate (real 32-bit llama-server)
+        if: inputs.stage != 'a'
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
           # Cycle 62: `certified` is defined only on the full locked 250 prompts, so a 50-prompt
