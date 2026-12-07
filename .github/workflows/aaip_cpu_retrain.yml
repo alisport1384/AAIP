@@ -137,11 +137,15 @@ jobs:
             python -m aaip.training.export_gguf --model-dir outputs/phase1_fa_sft_v2/merged/merged_fp16 \
               --output-dir outputs/phase1_fa_sft_v2/gguf --prefix aaip-phase1-fa --quants Q4_K_M Q8_0
           # Certify the SOURCE: same Golden-250 runner, Persian-first buckets.
-          python -m aaip.eval.golden_250_runner --stage phase1_fa \
-            --model-path "$(ls outputs/phase1_fa_sft_v2/gguf/*Q4_K_M.gguf | head -1)" \
+          # Certify the SOURCE on Persian-first Golden-250 buckets via local HF generation
+          # (no llama-server needed for Stage A; the real 32-bit llama-server gate is Stage B).
+          # --stage phase6_core selects EPISTEMIC_CORE_SYSTEM_PROMPT; --buckets narrows to the
+          # Persian-first buckets. --model-dir is the merged Phase-1 model from merge_export.
+          python -m aaip.eval.golden_250_runner --stage phase6_core \
+            --model-dir outputs/phase1_fa_sft_v2/merged/merged_fp16 \
             --output-dir outputs/phase1_fa_sft_v2/eval --limit 50 \
-            --buckets simple_direct_guard false_premise || true
-          python -c "import glob,json;f=glob.glob('outputs/phase1_fa_sft_v2/eval/*report*.json');m=(json.load(open(f[0])).get('metrics') if f else {}) or {};print('STAGE-A source metrics:',{k:m.get(k) for k in ('overall_pass_rate','persian_presence_rate','no_repetition_loop_rate','think_balanced_rate')})"
+            --buckets simple_direct_guard,false_premise || true
+          python -c "import json,os;f='outputs/phase1_fa_sft_v2/eval/golden_250_report.json';m=(json.load(open(f)).get('metrics') if os.path.exists(f) else {});print('STAGE-A source metrics:',{k:m.get(k) for k in ('overall_pass_rate','persian_presence_rate','no_repetition_loop_rate','think_balanced_rate','tool_routing_rate')})"
         env:
           STAGE: ${{ inputs.stage }}
           P1_ROWS: ${{ inputs.phase1_max_rows }}
