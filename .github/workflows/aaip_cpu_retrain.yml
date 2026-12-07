@@ -110,7 +110,7 @@ jobs:
           # this install deterministic, but the install itself was never in this workflow).
           pip install -q -e .
           python -c "import aaip; print('aaip importable:', aaip.__file__)"
-          python scripts/aaip_build_persian_replay.py --limit 20000   # provenance + measured drops
+          python scripts/aaip_build_persian_replay.py --limit 15000   # provenance + measured drops (kept above P1_ROWS so the cap binds training, not scanning)
           python -m aaip.training.prepare_phase1_data --config configs/phase1_persian_thinking.yaml \
             --output-dir outputs/phase1_fa_sft_v2 --use-hf-tokenizer $( \
             [ "${P1_ROWS}" != "0" ] && echo "--max-samples-per-source ${P1_ROWS}" )
