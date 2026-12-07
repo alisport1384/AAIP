@@ -122,6 +122,13 @@ jobs:
           python -m aaip.training.merge_export --base-model Qwen/Qwen2.5-0.5B-Instruct \
             --adapter-dir outputs/phase1_fa_sft_v2/lora/adapter_final \
             --output-root outputs/phase1_fa_sft_v2/merged --stage phase1 --dtypes float16 --private
+          # Stage A clones its own llama.cpp copy (the full pipeline's /tmp/llama.cpp is not
+          # shared with this step). Needed for convert_hf_to_gguf.py + llama-quantize.
+          if [ ! -f "$HOME/llama.cpp/build/bin/llama-quantize" ]; then
+            git clone --depth 1 https://github.com/ggml-org/llama.cpp.git "$HOME/llama.cpp"
+            cmake -B "$HOME/llama.cpp/build" -S "$HOME/llama.cpp" -DGGML_CUDA=OFF
+            cmake --build "$HOME/llama.cpp/build" --target llama-quantize -j 4
+          fi
           # Quantise the Phase-1 result straight to a 32-bit-ready GGUF (direct call: stage_gguf
           # expects the Phase-6 merged dir, and this stage has no Phase-6 core by design).
           python -m aaip.training.export_gguf --model-dir outputs/phase1_fa_sft_v2/merged/merged_fp16 \
