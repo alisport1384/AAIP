@@ -101,6 +101,7 @@ lora:
     - "down_proj"
 
 training:
+  max_steps: 20
   # Precision is auto-detected from CUDA compute capability >= 8 (Ampere+)
   # T4/P100: fp32 base load + fp16 AMP; L4/A100: native bf16; CPU: fp32 smoke test
   precision_mode: "auto"
