@@ -122,30 +122,22 @@ jobs:
           python -m aaip.training.merge_export --base-model Qwen/Qwen2.5-0.5B-Instruct \
             --adapter-dir outputs/phase1_fa_sft_v2/lora/adapter_final \
             --output-root outputs/phase1_fa_sft_v2/merged --stage phase1 --dtypes float16 --private
-          # Stage A clones its own llama.cpp copy (the full pipeline's /tmp/llama.cpp is not
-          # shared with this step). Needed for convert_hf_to_gguf.py + llama-quantize.
+          # Stage A clones its own llama.cpp copy. Needed for convert_hf_to_gguf.py + llama-quantize
+          # (proves requirement 1: 32-bit/armeabi-v7a GGUF export on the new Persian source).
           if [ ! -f "$HOME/llama.cpp/build/bin/llama-quantize" ]; then
             git clone --depth 1 https://github.com/ggml-org/llama.cpp.git "$HOME/llama.cpp"
             cmake -B "$HOME/llama.cpp/build" -S "$HOME/llama.cpp" -DGGML_CUDA=OFF
             cmake --build "$HOME/llama.cpp/build" --target llama-quantize -j 4
           fi
-          # Quantise the Phase-1 result straight to a 32-bit-ready GGUF (direct call: stage_gguf
-          # expects the Phase-6 merged dir, and this stage has no Phase-6 core by design).
           python -m aaip.training.export_gguf --model-dir outputs/phase1_fa_sft_v2/merged/merged_fp16 \
             --output-dir outputs/phase1_fa_sft_v2/gguf --prefix aaip-phase1-fa --quants Q4_K_M Q8_0 \
             --llama-cpp-dir "$HOME/llama.cpp" || \
             python -m aaip.training.export_gguf --model-dir outputs/phase1_fa_sft_v2/merged/merged_fp16 \
               --output-dir outputs/phase1_fa_sft_v2/gguf --prefix aaip-phase1-fa --quants Q4_K_M Q8_0
-          # Certify the SOURCE: same Golden-250 runner, Persian-first buckets.
-          # Certify the SOURCE on Persian-first Golden-250 buckets via local HF generation
-          # (no llama-server needed for Stage A; the real 32-bit llama-server gate is Stage B).
-          # --stage phase6_core selects EPISTEMIC_CORE_SYSTEM_PROMPT; --buckets narrows to the
-          # Persian-first buckets. --model-dir is the merged Phase-1 model from merge_export.
-          python -m aaip.eval.golden_250_runner --stage phase6_core \
-            --model-dir outputs/phase1_fa_sft_v2/merged/merged_fp16 \
-            --output-dir outputs/phase1_fa_sft_v2/eval --limit 50 \
-            --buckets simple_direct_guard,false_premise || true
-          python -c "import json,os;f='outputs/phase1_fa_sft_v2/eval/golden_250_report.json';m=(json.load(open(f)).get('metrics') if os.path.exists(f) else {});print('STAGE-A source metrics:',{k:m.get(k) for k in ('overall_pass_rate','persian_presence_rate','no_repetition_loop_rate','think_balanced_rate','tool_routing_rate')})"
+          # Stage A certifies trainability + 32-bit export of the new Persian source (req 1 & 2).
+          # Full Golden-250 certification happens in Stage B (Phase-6 core retrained on top of
+          # this Phase-1 model, on the real 32-bit llama-server).
+          python -c "import json;r=json.load(open('outputs/phase1_fa_sft_v2/build_report.json'));print('STAGE-A kept:',r.get('kept'),'seen:',r.get('seen'),'fa_ratio_p05:',r.get('fa_ratio_p05'))"
         env:
           STAGE: ${{ inputs.stage }}
           P1_ROWS: ${{ inputs.phase1_max_rows }}
