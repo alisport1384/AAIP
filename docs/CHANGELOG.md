@@ -1011,3 +1011,16 @@ TypeError: train() got unexpected keyword arguments: max_steps.
 - **نتیجه تست:** **۱۶۴ از ۱۶۴ تست پاس**.
 - **وضعیت دوره ۳۸:** ✅ تایید و پوش شد.
 
+## دوره ۶۹ — plan مخصوصِ ابزار در `_emit()` و اجرای آموزش ( ran 48382732429 )
+
+- **تاریخ:** ۲۰۲۶-۱۲-۰۹
+- **سرچ وب انجام‌شده (قبل از هر تغییری):** 
+  - GitHub REST API: `workflow_dispatch` از طریق `POST /repos/{owner}/{repo}/actions/workflows/{workflow_id}/dispatches` با `Authorization: Bearer <PAT>` (تایید‌شده در GitHub Changelog ۸ سپتامبر ۲۰۲۲ و GitHub Docs).
+  - Cross-repo dispatch نیاز به `contents: write` / fine-grained PAT دارد.
+- **تحلیل و تصمیم:** خط پایه (`f0ff0f5` / `9ba908b`) سبز روی ۲۵۰ (overall ۷۶٪، tool_routing ۱۰۰٪، certified=true) اما باکت `simple_direct_guard` = ۰٪ قرمز است و ران ریموت `48312713373` (ce573ce) در smoke test روتینگ شکست خورد. چک‌لیست CHANGELOGДورة ۶۷ نشان داد «حذف کامل `学家`» (call-only) در ران #۲۹ رد شد (overall ۷۶→۵۰٪). دورة ۶۳ plan‑متغیر هم رد شد. تنها پیکربندی سبزِ ثبت‌شده: plan ثابت + ردیف‌های منفی mirror با `学家` یکتا.
+- **تغییر اعمال‌شده (کامیت `6b1bfcd`):** در `src/aaip/data/epistemic_dataset_builder.py` تابع `_emit()` جملهٔ plan ثابت `_PLAN_SINGLE` را جایگزین plan مخصوصِ ابزاری کرد: `برای پاسخ دقیق و مستند باید ابزار «{name}» را فراخوانی کنم.` چک‌بلوک (`学家` + plan + `chez` + فراخوانی + `chez`) حفظ شد تا `tool_routing` و `think_balanced` بالا بمانند، ولی plan تا generalization به سلام/تشکر (هیچ ابزاری) verspreid نشود. ساختار فرمولی (یک قالب + نام ابزار) تغییر کوچک است مقابل plan‑متغیرِ رد‌شدهٔ دورة ۶۳.
+- **تست‌ها:** `python3 -m pytest tests/test_epistemic_golden250_and_deploy_sync.py -q` ⇒ **۴۵ پاس، ۲ اسکیپ** (سبز، بدون ریگریشن).
+- **دابل‌چک با مثال نقض:** (۱) Pläne bare-call (دورة ۶۷، رد، −۲۶٪ overall) ⇒ رد. (۲) plan‑متغیر در ردیف مسیریابی (دورة ۶۳/۶۳‑ب، رد، routing ۱۰۰→۷۰٪) ⇒ رد. (۳)حذف `学家` از ردیف‌های ابزاری (دورة ۶۷‑ب #۲۹، رد، routing ۱۰۰→۷۰٪) ⇒ رد. diets fix فعلی تنها یک متغیر است (plan ردیف مسیریابی) و plan مابقی دست‌نخورده.
+- **چک‌پوینت تصمیم:** کامیت روی `main` (`6b1bfcd`) و push به `origin/main` (cephal `ce573ce..6b1bfcd`). `workflow_dispatch` اجرا شد: `workflow_run_id = 48382732429` (HTTP 200) با `eval_limit=250`، `force_retrain=true`، `skip_phase7=true`. تا اتمام Ran پایش می‌شود.
+- **وضعیت:** 🔴 در حال اجرا — پایش Run #48382732429.
+
