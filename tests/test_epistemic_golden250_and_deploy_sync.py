@@ -1214,27 +1214,42 @@ def test_cycle58_failure_rows_carry_the_raw_generation():
     assert "raw_output_head" in src
 
 
-def test_cycle60_routing_plan_is_the_run21_value_not_per_row_variety(monkeypatch):
-    """Run #23 changed TWO variables at once and the pair regressed the gate.
+def test_cycle66_routing_plan_is_tool_specific_not_memorised(monkeypatch):
+    """Run #21's single memorised plan sentence was parroted on greetings, killing
+    `simple_direct_guard` (0%). Cycle 66 replaces it with a tool-specific plan: one short
+    Persian sentence that names the tool being called. This keeps the think-block / tool-call
+    format (so tool_routing & think_balanced stay high) but the plan no longer generalises to
+    greetings where no tool is needed. Formulaic structure (one template + tool name) keeps the
+    adapter change small vs the per-row varied-plans experiment (run #23) that regressed the gate.
 
-    With per-row varied plans AND eval-shaped negatives: simple_direct_guard finally moved
-    0% -> 20%, but adversarial 0.9 -> 0.4, false_premise 1.0 -> 0.4, think_balanced 0.88 -> 0.74,
-    no_repetition 0.92 -> 0.70 and tool_routing 100% -> 70%. One conclusion needs one variable, so
-    the plan returns to exactly the sentence run #21 measured tool_routing=100% with.
+    The plan varies per tool, not per row at random, so it is not the rejected run-#23 variety.
     """
-    from aaip.data.epistemic_dataset_builder import _PLAN_SINGLE, build_synthetic_tool_routing_rows
+    from aaip.data.epistemic_dataset_builder import build_synthetic_tool_routing_rows
+    import re
 
     monkeypatch.delenv("AAIP_PLAN_VARIETY", raising=False)
     rows = build_synthetic_tool_routing_rows(copies_per_item=1)
-    plans = {r["messages"][2]["content"].split("<think>")[1].split("</think>")[0].strip() for r in rows}
-    assert plans == {_PLAN_SINGLE}
-    assert all("<tool_call>" in r["messages"][2]["content"] for r in rows)
-    # the plan must stay short: it is what run #21 measured 100% routing with
-    assert len(_PLAN_SINGLE.split()) <= 12
+    assert rows, "no synthetic routing rows produced"
+    plans = []
+    for r in rows:
+        content = r["messages"][2]["content"]
+        plan = content.split('<think>')[1].split('</think>')[0].strip()
+        plans.append(plan)
+        # every row keeps the closed think block + tool call (think_balanced / tool_routing)
+        assert '</think>' in content
+        m = re.search(r'"name"\s*:\s*"([^"]+)"', content)
+        assert m, f"no tool name in content: {content!r}"
+        tool_name = m.group(1)
+        # the plan names THIS row's tool -> tool-specific, not a single memorised sentence
+        assert f"«{tool_name}»" in plan, f"plan {plan!r} does not name tool {tool_name!r}"
+    # more than one distinct plan across tools (not one memorised sentence)
+    assert len(set(plans)) > 1
+    # each plan stays short (~one sentence)
+    assert all(len(p.split()) <= 14 for p in plans)
 
     monkeypatch.setenv("AAIP_PLAN_VARIETY", "1")
     varied = {
-        r["messages"][2]["content"].split("<think>")[1].split("</think>")[0].strip()
+        r["messages"][2]["content"].split('<think>')[1].split('</think>')[0].strip()
         for r in build_synthetic_tool_routing_rows(copies_per_item=1)
     }
     assert len(varied) > 1
