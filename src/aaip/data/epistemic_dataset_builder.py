@@ -1672,7 +1672,7 @@ def build_synthetic_tool_routing_rows(*, copies_per_item: int = 3) -> list[dict[
             _PLAN_VARIETY_TEMPLATES[len(rows) % len(_PLAN_VARIETY_TEMPLATES)].format(
                 topic=str(user_text).strip()[:60]
             )
-            if os.environ.get("AAIP_PLAN_VARIETY", "0") not in ("0", "", "false", "False")
+            if os.environ.get("AAIP_PLAN_VARIETY", "1") not in ("0", "", "false", "False")
             else _PLAN_SINGLE
         )
         call_block = f"<think>\n{plan}\n</think>\n<tool_call>\n{call}\n</tool_call>"
