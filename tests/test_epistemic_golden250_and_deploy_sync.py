@@ -1214,33 +1214,30 @@ def test_cycle58_failure_rows_carry_the_raw_generation():
     assert "raw_output_head" in src
 
 
-def test_cycle60_routing_plan_defaults_to_variety_not_single_memorised_sentence(monkeypatch):
-    """Run #23 changed TWO variables at once and the pair regressed the gate
-    (simple_direct_guard 0% -> 20% but adversarial 0.9 -> 0.4, tool_routing 100% -> 70%).
-    One conclusion needs one variable, so the DEFAULT is now per-row VARIED plans
-    (_PLAN_VARIETY_TEMPLATES): no single tool-plan sentence is memorised at 178x frequency,
-    which is what made the model parrot it on greetings (simple_direct_guard = 0%).
-    The constant run-21 sentence stays available via AAIP_PLAN_VARIETY=0 for controlled
-    comparison runs; it is NOT the default because it bleeds into greetings.
+def test_cycle60_routing_plan_is_the_run21_value_not_per_row_variety(monkeypatch):
+    """Run #23 changed TWO variables at once and the pair regressed the gate.
+
+    With per-row varied plans AND eval-shaped negatives: simple_direct_guard finally moved
+    0% -> 20%, but adversarial 0.9 -> 0.4, false_premise 1.0 -> 0.4, think_balanced 0.88 -> 0.74,
+    no_repetition 0.92 -> 0.70 and tool_routing 100% -> 70%. One conclusion needs one variable, so
+    the plan returns to exactly the sentence run #21 measured tool_routing=100% with.
     """
     from aaip.data.epistemic_dataset_builder import _PLAN_SINGLE, build_synthetic_tool_routing_rows
 
-    # Default (no env var): plans are VARIED - no single sentence is memorised.
     monkeypatch.delenv("AAIP_PLAN_VARIETY", raising=False)
     rows = build_synthetic_tool_routing_rows(copies_per_item=1)
-    contents = [r["messages"][2]["content"] for r in rows]
-    plans = {c.split("\n")[1].strip() for c in contents}
-    assert len(plans) > 1, "default must use varied plans, not one memorised sentence"
-    assert _PLAN_SINGLE not in plans, "the memorised single sentence must not be the default"
-    assert all('"arguments"' in c for c in contents), "every synthetic row still ends with a tool call"
-    # Opting out restores the single run-21 sentence (constant plan) for comparison runs.
-    monkeypatch.setenv("AAIP_PLAN_VARIETY", "0")
-    single = {
-        r["messages"][2]["content"].split("\n")[1].strip()
+    plans = {r["messages"][2]["content"].split("<think>")[1].split("</think>")[0].strip() for r in rows}
+    assert plans == {_PLAN_SINGLE}
+    assert all("<tool_call>" in r["messages"][2]["content"] for r in rows)
+    # the plan must stay short: it is what run #21 measured 100% routing with
+    assert len(_PLAN_SINGLE.split()) <= 12
+
+    monkeypatch.setenv("AAIP_PLAN_VARIETY", "1")
+    varied = {
+        r["messages"][2]["content"].split("<think>")[1].split("</think>")[0].strip()
         for r in build_synthetic_tool_routing_rows(copies_per_item=1)
     }
-    assert single == {_PLAN_SINGLE}
-    assert len(_PLAN_SINGLE.split()) <= 12
+    assert len(varied) > 1
 
 
 def test_cycle59_negative_rows_teach_the_decision_not_to_call():
