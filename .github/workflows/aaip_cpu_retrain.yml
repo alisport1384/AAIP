@@ -14,7 +14,7 @@ on:
       eval_limit:
         description: "Golden-250 prompt count for the release gate (50 = quick, 250 = full certification)"
         required: false
-        default: "50"
+        default: "250"
       skip_phase7:
         description: "Run Phase 7 (critic SFT + DPO + GGUF-LoRA, ~70 min). NOT needed for tool_routing."
         type: boolean
@@ -24,7 +24,7 @@ on:
         description: "Retrain Phase 6 even if the retrain stamp already exists"
         type: boolean
         required: false
-        default: false
+        default: true
       stage:
         description: "a = Phase-1 Persian SFT only (source swap under test). all = full pipeline."
         required: false
