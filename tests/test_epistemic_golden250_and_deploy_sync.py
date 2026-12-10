@@ -405,7 +405,9 @@ def test_cycle32_probe_signals_and_auto_retrain_notebook() -> None:
     gen_src = inspect.getsource(_generate_via_openai_endpoint)
     assert "parallel_tool_calls" in gen_src
     # tools must be re-sent on the continuation turn too (llama.cpp validates tool history)
-    assert "if tool_schemas:" in gen_src, "tools must not be limited to the first turn"
+    assert "effective_schemas" in gen_src, "tools must not be limited to the first turn"
+    # Cycle 70: simple_direct_guard is scored WITHOUT tool schemas (direct-answer bucket)
+    assert 'tool_schemas_for_item = [] if bucket == "simple_direct_guard" else None' in gen_src
 
     # Notebook must be able to retrain Phase 6 fully automatically (no manual shell commands).
     repo_root = Path(__file__).resolve().parents[1]

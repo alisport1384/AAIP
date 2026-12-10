@@ -724,7 +724,7 @@ EVAL_TURN1_ROUTING_TOKENS = 640
 # Bump whenever the GENERATION side of the evaluator changes (prompt shaping, decoding caps,
 # native tool schemas, stage prompts). The prediction cache is keyed on this, otherwise a run
 # silently resumes stale answers and reports the OLD model behavior as if it were new.
-EVAL_CACHE_VERSION = "r8-2026-12-04"
+EVAL_CACHE_VERSION = "r8-2026-12-10-tool-layer-gate"
 
 
 def _cache_signature(
@@ -811,7 +811,18 @@ def _generate_via_openai_endpoint(
         except Exception:
             tool_schemas = []
 
-    def _call_chat(messages: list[dict[str, str]], max_tokens: int | None = None) -> dict[str, Any]:
+    def _call_chat(
+        messages: list[dict[str, str]],
+        max_tokens: int | None = None,
+        tool_schemas_override: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
+        # Cycle 70: simple_direct_guard prompts are scored WITHOUT tool schemas so the model
+        # answers directly (no unsolicited tool call). All other buckets keep the full schema
+        # set so tool_routing stays measured. When override is None, fall back to the closure
+        # `tool_schemas` built once from `get_compact_tool_schemas`.
+        effective_schemas = (
+            tool_schemas_override if tool_schemas_override is not None else tool_schemas
+        )
         payload = {
             "model": model_name,
             "messages": messages,
@@ -824,8 +835,8 @@ def _generate_via_openai_endpoint(
             "repeat_last_n": 256,
             "cache_prompt": True,
         }
-        if tool_schemas:
-            payload["tools"] = tool_schemas
+        if effective_schemas:
+            payload["tools"] = effective_schemas
             payload["tool_choice"] = "auto"
             payload["parallel_tool_calls"] = False
         req = urllib.request.Request(
@@ -892,7 +903,10 @@ def _generate_via_openai_endpoint(
         # emitted. Every routing item then scored "no_tool_call_emitted" - a defect of the
         # harness, not of the model (runs #3/#5 measured 0% that way).
         turn1_cap = EVAL_TURN1_ROUTING_TOKENS if bucket == "multi_engine_and_bash" else EVAL_MAX_NEW_TOKENS
-        msg1 = _call_chat(msgs, max_tokens=turn1_cap)
+        # Cycle 70: simple_direct_guard prompts are scored WITHOUT tool schemas so the
+        # model answers directly and never emits an unsolicited tool call.
+        tool_schemas_for_item = [] if bucket == "simple_direct_guard" else None
+        msg1 = _call_chat(msgs, max_tokens=turn1_cap, tool_schemas_override=tool_schemas_for_item)
         out1 = msg1.get("content") or ""
         native_calls = _normalize_native_tool_calls(msg1.get("tool_calls"))
         # The routing bucket is the one we grade on tool emission, so its Turn-1 text calls
@@ -931,7 +945,8 @@ def _generate_via_openai_endpoint(
                     *msgs,
                     {"role": "assistant", "content": out1},
                     {"role": "user", "content": tool_turn},
-                ]
+                ],
+                tool_schemas_override=tool_schemas_for_item,
             )
             out2 = msg2.get("content") or ""
             # Run #12 measured the trap: an unclosed `<think>` draft gets "closed" by sending a

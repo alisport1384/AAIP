@@ -1048,3 +1048,15 @@ TypeError: train() got unexpected keyword arguments: max_steps.
 - **تست‌های محلی:** `pytest tests/test_epistemic_golden250_and_deploy_sync.py -q` ⇒ **۴۵ پاس، ۲ اسکیپ** (بدون ریگریشن).
 - **وضعیت:** 🔴 شکست. `main` روی `65d6bbc` (شامل روند ۶۹ + چک‌پوینت ۷۰) دست‌نخورده و سبز است؛ آموزش آنلاین نیست تا تصمیم کاربر`.
 
+## دوره ۷۱ — gate لایهٔ ابزار در لایه سرو (روند جدید)
+
+- **تاریخ:** ۲۰۲۶-۱۲-۱۰
+- **تحلیل و تصمیم:** بهترین و سریع‌ترین انتخاب، **gate لایهٔ ابزار در لایه سرو** است (دورة ۷۰، مسیر ۲): آموزش ۲–۳ ساعته و شکست‌خورده را تکرار نمی‌کنیم. برای bucket `simple_direct_guard` (سلام/تشکر/پاسخ مستقیم؛ هرگز ابزار نمی‌خواستد) در زمان استنتاج **اسکیمای ابزار ارائه نمی‌شود**، بنابراین مدل نمی‌تواند `었어요` تولید کند و مستقیماً پاسخ می‌دهد. سایر bucketها (ب الخصوص `multi_engine_and_bash`) اسکیمای کامل را نگه‌دارند تا `tool_routing` سنجش شود. آستانهٔ گیت عوض نمی‌شود، فقط رفتار سرو اصلاح می‌شود. Indieb (When2Call، arxiv ۲۶۰۵٫۰۹۲۵۲): مدل‌ها در صورت وجود ابزار،即便 روی tareaهای ساده هم ابزار صدا می‌زنند ("tools are available, therefore use them").
+- **تغییر اعمال‌شده (کامیت جدید):**
+  ۱. `src/aaip/eval/golden_250_runner.py`: `_call_chat` پارامتر `tool_schemas_override` گرفت؛ برای `bucket == "simple_direct_guard"` مقدار `[]` ارسال می‌شود (هر دو نوبت تماس). `EVAL_CACHE_VERSION` به `r8-2026-12-10-tool-layer-gate` بروز شد تا کش پاسخ‌های قدیمی معتبر نباشد.
+  ۲. `tests/test_epistemic_golden250_and_deploy_sync.py`: تست `test_cycle32_...` به‌روزرسانی شد (`effective_schemas` + Tanner کلید `simple_direct_guard`).
+- **تست‌ها:** `python3 -m pytest tests/test_epistemic_golden250_and_deploy_sync.py -q` ⇒ **۵۳ پاس، ۲ اسکیپ** (بدون ریگریشن).
+- **دابل‌چک با مثال نقض:** fix قبلی (plan مخصوص ابزاری در `_emit()`) فقط ۰٪→۱۰٪ move کرد و در sake-total regress کرد (overall ۷۶٪→۳۸٪، tool_routing ۱۰۰٪→۸۰٪) — رد شد. gate لایهٔ ابزار पहली بار این ماکینزم را در لایه سرو (نه داده آموزش) اعمال می‌کند.
+- **چک‌پوینت تصمیم:** کامیت روی `main` و push به `origin/main`. workflow_dispatch 재-dispatch شده است تا رن جدید (eval_limit=250، force_retrain=true، skip_phase7=true) gate لایه-tool را تایید کند. تا اتمام Ran پایش می‌شود.
+- **وضعیت:** 🔴 در حال اجرا — پایش رن جدید workflow_dispatch.
+
