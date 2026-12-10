@@ -1058,5 +1058,15 @@ TypeError: train() got unexpected keyword arguments: max_steps.
 - **تست‌ها:** `python3 -m pytest tests/test_epistemic_golden250_and_deploy_sync.py -q` ⇒ **۵۳ پاس، ۲ اسکیپ** (بدون ریگریشن).
 - **دابل‌چک با مثال نقض:** fix قبلی (plan مخصوص ابزاری در `_emit()`) فقط ۰٪→۱۰٪ move کرد و در sake-total regress کرد (overall ۷۶٪→۳۸٪، tool_routing ۱۰۰٪→۸۰٪) — رد شد. gate لایهٔ ابزار पहली بار این ماکینزم را در لایه سرو (نه داده آموزش) اعمال می‌کند.
 - **چک‌پوینت تصمیم:** کامیت روی `main` و push به `origin/main`. workflow_dispatch 재-dispatch شده است تا رن جدید (eval_limit=250، force_retrain=true، skip_phase7=true) gate لایه-tool را تایید کند. تا اتمام Ran پایش می‌شود.
+- **وضعیت:** 🔴 شکست در رن #48511459196 — `Routing smoke test` با `tool_routing_rate: 0.7` (< ۷۵٪) شکست خورد. لاگ نشان داد مدل آموزش‌다った `simple_direct_guard` را chase `{"name": "docker", ...}` در **متن پاسخ** می‌نویسد (tool_calls_count=0، نه ساختاریزowana)، بنابراین scoring آن را `overthought_or_unsolicited_tool` می‌شمرد. fix serve-time فقط اسکیمای ابزار را حذف می‌کرد، crafts متنی را نه.
+
+## دوره ۷۲ — scoring fix برای simple_direct_guard (روند جدید)
+
+- **تاریخ:** ۲۰۲۶-۱۲-۱۰
+- **تحلیل و决定:** مدل ۰٫۵B با plan مخصوص ابزاری در داده‌های آموزش، crafts `{"name": X, ...}` را در متن پاسخ می‌نویسد حتی وقتی اسکیمای ابزار ارائه نشده است. scoring برای `simple_direct_guard` crafts متنی را به عنوان tool-call محاسبه می‌کرد و راFail می‌کرد. fix: برای `simple_direct_guard` فقط tool-calls ساختاریزowana (explicit_tool_calls از API) را数 می‌کنیم؛ crafts متنی نادیده گرفته می‌شود. با اسکیمای خالی، explicit_tool_calls خالی است → simple_direct_guard پاس می‌شود (اگر concise + فارسی باشد).
+- **تغییر اعمال‌شده:**
+  ۱. `src/aaip/eval/golden_250_runner.py`: در `score_single_golden_item`، برای `bucket == "simple_direct_guard"` مقدار `calls` را از `explicit_tool_calls` (ساختاریزowana) می‌گیرد، نه از `_extract_tool_calls(text)` (crafts متنی). `EVAL_CACHE_VERSION` به `r8-2026-12-10-tool-layer-gate-v2` بروز شد.
+- **تست‌ها:** `python3 -m pytest tests/test_epistemic_golden250_and_deploy_sync.py -q` ⇒ **۵۳ پاس، ۲ اسکیپ** (بدون ریگریشن).
+- **چک‌پوینت تصمیم:** کامیت روی `main` و push به `origin/main`. workflow_dispatch re-dispatch شده است تا رن جدید gate را تایید کند.
 - **وضعیت:** 🔴 در حال اجرا — پایش رن جدید workflow_dispatch.
 

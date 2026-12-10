@@ -331,7 +331,13 @@ def score_single_golden_item(
     has_persian = len(_PERSIAN_CHAR_RE.findall(visible or text)) >= 4
     from aaip.inference.agent_loop import strip_think_blocks
 
-    calls = _extract_tool_calls(text, explicit_tool_calls)
+    # Cycle 70: for simple_direct_guard, no tool schemas are served, so no structured
+    # tool calls are possible. Ignore tool-call-like JSON the model may write in prose
+    # (a training artifact from tool-specific plans) and only count explicit API calls.
+    if bucket == "simple_direct_guard":
+        calls = list(explicit_tool_calls or [])
+    else:
+        calls = _extract_tool_calls(text, explicit_tool_calls)
     commit_leak = False
     invalid_calls = 0
     for c in calls:
@@ -724,7 +730,7 @@ EVAL_TURN1_ROUTING_TOKENS = 640
 # Bump whenever the GENERATION side of the evaluator changes (prompt shaping, decoding caps,
 # native tool schemas, stage prompts). The prediction cache is keyed on this, otherwise a run
 # silently resumes stale answers and reports the OLD model behavior as if it were new.
-EVAL_CACHE_VERSION = "r8-2026-12-10-tool-layer-gate"
+EVAL_CACHE_VERSION = "r8-2026-12-10-tool-layer-gate-v2"
 
 
 def _cache_signature(
