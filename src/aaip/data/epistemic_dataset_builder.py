@@ -1539,6 +1539,17 @@ _SYNTH_DIRECT_ANSWERS: list[tuple[str, str]] = [
     ("در یک جمله بگو HTTPS چه فرقی با HTTP دارد.", "اچ‌تی‌تی‌پی‌اس داده‌ها را رمزگذاری می‌کند."),
     ("یک جمله دربارهٔ اهمیت ورزش بنویس.", "ورزش منظم سلامت قلب و خلق را بهبود می‌دهد."),
     ("سه رنگ اصلی در مدل CMY کدام‌اند؟", "سبزآبی، سرخابی و زرد"),
+    # Cycle 67: extra greeting/thanks negatives so the "no tool needed" decision has more
+    # per-epoch weight than the tool-calling demos. Each answer is short (< 550 chars), starts
+    # with a Persian word, and contains Persian characters — matching the simple_direct_guard
+    # grader (concise + zero tool calls + has_persian).
+    ("سلام، چه خبر؟", "سلام، همه خوب است. چگونه می‌توانم کمکتان کنم؟"),
+    ("درود، خوبی؟", "درود، ممنون؛ من خوبم. شما چطورید؟ بفرمایید."),
+    ("سلام، می‌توانی کمکم کنی؟", "بله، درخدمتم. چه چیزی را می‌خواهید بررسی کنیم؟"),
+    ("مرسی، بسیار مفید بود.", "خواهش می‌کنم؛ خوشحالم که مفید بود. اگر پرسش دیگری بود بگویید."),
+    ("سلام، صبح بخیر، حالت چطوره؟", "صبح شما هم بخیر؛ من خوبم و آماده‌ام. بفرمایید چه کاری دارید؟"),
+    ("دستت درد نکنه، پاسخ خوبی دادی.", "لطف دارید؛ خوشحالم که پاسخ مفید بود. اگر نکته‌ای باقی است بگویید."),
+    ("سلام، چطور می‌توانم به شما پیوند بدهم؟", "سلام، مستقیماً پرسش‌تان را بفرمایید تا پاسخ دهم."),
 ]
 
 # Question-shaped computations -> bash (same rule: exact arithmetic is never guessed).
@@ -1668,14 +1679,15 @@ def build_synthetic_tool_routing_rows(*, copies_per_item: int = 3) -> list[dict[
         # adversarial 0.9 -> 0.4, false_premise 1.0 -> 0.4, no_repetition 0.92 -> 0.70,
         # think_balanced 0.88 -> 0.74 and tool_routing 100% -> 70%. Two variables, one conclusion
         # is impossible, so the constant plan comes back and ONLY the negative rows change.
-        # Cycle 66: tool-specific plan instead of one memorised sentence. A constant generic plan
-        # (_PLAN_SINGLE) repeated on every synthetic routing row was memorised and parroted on
-        # greetings, killing `simple_direct_guard`. Naming the tool in the plan keeps the
-        # think-block / tool-call format (so tool_routing & think_balanced stay high) but the
-        # plan is specific to the tool being called, so it does not generalise to greetings where
-        # no tool is needed. Formulaic structure (one template + tool name) keeps the adapter
-        # change small vs the per-row varied-plans experiment that broke the merge check.
-        plan = f"برای پاسخ دقیق و مستند باید ابزار «{name}» را فراخوانی کنم."
+        # Cycle 67: content-bound plan instead of a blanket "must call a tool" imperative.
+        # The old plan ("برای پاسخ دقیق و مستند باید ابزار «{name}» را فراخوانی کنم.") is a
+        # general rule that the model parrots on greetings — it learns "every response = plan +
+        # tool call" and applies it to simple_direct_guard items where no tool is needed, killing
+        # that bucket (0% overall). The new plan ties the call to THIS question ("this question
+        # needs {name}"), so it does not fire on greetings where no tool applies. Tool routing
+        # stays high because the plan still names the tool and still ends with the call block;
+        # only the plan's scope changed from universal to per-question.
+        plan = f"این پرسش به «{name}» نیاز دارد؛ پاسخ را با همان ابزار می‌دهم."
         call_block = f"<think>\n{plan}\n</think>\n<tool_call>\n{call}\n</tool_call>"
         rows.append(
             {
