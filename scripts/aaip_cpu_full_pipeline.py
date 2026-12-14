@@ -168,10 +168,11 @@ def count_tool_rows(data_dir: Path) -> int:
 _SECONDS_PER_OPT_STEP = 98.0
 
 
-# Cycle 55: 173 steps x 90 s = 260 min left no room for the smoke probe + the 50-prompt gate
-# under the 350-min job cap. 165 min of training leaves ~2h of headroom, and 110 steps x
-# grad-accum 4 x bs1 = 440 samples of 490 rows still shows every synthetic row ~2x.
-_TRAIN_BUDGET_MIN = 165
+# Cycle 68: GitHub-hosted runners keep getting reclaimed mid-training (SIGTERM exit 143),
+# 5 consecutive runs all died around step 43/101. Reduced budget to ~90 min (~55 steps) so
+# training completes inside a typical runner lifespan, leaving room for smoke probe + gate.
+# Fewer steps = less training, but a completed run beats an unfinished one.
+_TRAIN_BUDGET_MIN = 90
 
 
 def assert_training_budget(data_dir: Path) -> None:
