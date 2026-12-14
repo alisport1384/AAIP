@@ -169,10 +169,11 @@ _SECONDS_PER_OPT_STEP = 98.0
 
 
 # Cycle 68: GitHub-hosted runners keep getting reclaimed mid-training (SIGTERM exit 143),
-# 5 consecutive runs all died around step 43/101. Reduced budget to ~90 min (~55 steps) so
-# training completes inside a typical runner lifespan, leaving room for smoke probe + gate.
+# 6 consecutive runs all died around step 43 regardless of step count. Runner lifespan is
+# unpredictable (41-165 min observed). Reduced budget to ~45 min (~27 steps) to maximize
+# chance of completing inside a typical runner window.
 # Fewer steps = less training, but a completed run beats an unfinished one.
-_TRAIN_BUDGET_MIN = 90
+_TRAIN_BUDGET_MIN = 45
 
 
 def assert_training_budget(data_dir: Path) -> None:
