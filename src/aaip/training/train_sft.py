@@ -40,7 +40,16 @@ def _load_jsonl(path: str | Path) -> list[dict[str, Any]]:
 
 
 def find_latest_checkpoint(output_dir: str | Path) -> str | None:
-    """Return latest `checkpoint-*` directory inside `output_dir`, or None."""
+    """Return latest `checkpoint-*` directory inside `output_dir`, or None.
+
+    Cycle 68: GitHub-hosted runners are reclaimed mid-training (SIGTERM 143).
+    The heartbeat callback saves to `.adapter_checkpoint` every 10 steps, but
+    HF Trainer's `checkpoint-*` dirs only exist if `save_steps` divides into
+    `max_steps`. With short budgets (e.g. 27 steps, save_steps=20) only
+    `checkpoint-20` exists; with longer budgets none may exist yet. Fall back
+    to `.adapter_checkpoint` so `--resume-from-checkpoint auto` can recover
+    progress after runner reclamation.
+    """
     root = Path(output_dir)
     if not root.exists():
         return None
@@ -50,6 +59,13 @@ def find_latest_checkpoint(output_dir: str | Path) -> str | None:
             suffix = entry.name.split("-", 1)[1]
             if suffix.isdigit():
                 checkpoints.append((int(suffix), entry))
+    if not checkpoints:
+        # Fall back to the heartbeat callback's `.adapter_checkpoint` dir
+        adapter = root / ".adapter_checkpoint"
+        if adapter.is_dir() and (adapter / "adapter_model.safetensors").exists():
+            step_file = adapter / "STEP"
+            step = int(step_file.read_text(encoding="utf-8").strip()) if step_file.exists() else 0
+            return str(adapter)
     if not checkpoints:
         return None
     checkpoints.sort(key=lambda item: item[0])
@@ -312,6 +328,9 @@ def make_heartbeat_callback(model_ref: Any, out_dir: Path, every: int = 10) -> A
                 safe.mkdir(parents=True, exist_ok=True)
                 model_ref.save_pretrained(str(safe), safe_serialization=True)
                 (safe / "STEP").write_text(str(step), encoding="utf-8")
+                # Cycle 68: save trainer_state.json so HF Trainer's --resume-from-checkpoint
+                # can restore the exact step/epoch after runner reclamation (SIGTERM 143).
+                state.save_to_file(str(safe / "trainer_state.json"))
             except Exception as exc:  # the safety net must never kill a good training run
                 print(f"[AAIP] adapter safety-net save failed: {exc!r}"[:200], flush=True)
             print(f"[AAIP] ✅ heartbeat: {step}/{total} steps done", flush=True)

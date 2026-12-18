@@ -156,6 +156,17 @@ jobs:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
         run: python scripts/aaip_hf_prefetch.py
 
+      - name: Restore training checkpoint cache
+        if: inputs.stage != 'a'
+        uses: actions/cache@v4
+        with:
+          path: |
+            outputs/AAIP_Epistemic_CPU_v2/phase6_core_cpu_lora/.adapter_checkpoint
+            outputs/AAIP_Epistemic_CPU_v2/phase6_core_cpu_lora/adapter_final
+          key: checkpoint-${{ github.sha }}
+          restore-keys: |
+            checkpoint-${{ github.sha }}
+
       - name: Build dataset + retrain Phase 6 + GGUF + Phase 7
         if: inputs.stage != 'a'
         env:
@@ -164,6 +175,10 @@ jobs:
           STAGE: ${{ inputs.stage }}
           P1_ROWS: ${{ inputs.phase1_max_rows }}
           SKIP7: ${{ inputs.skip_phase7 }}
+          # Cycle 68: resume from checkpoint after runner reclamation (SIGTERM 143).
+          # find_latest_checkpoint() finds .adapter_checkpoint; heartbeat saves trainer_state.json
+          # every 10 steps so HF Trainer can resume mid-run instead of starting from zero.
+          AAIP_RESUME: "1"
         run: |
           set -euo pipefail
           python scripts/aaip_cpu_full_pipeline.py --stage data
@@ -176,6 +191,15 @@ jobs:
           if [ "${SKIP7}" != "true" ]; then
             python scripts/aaip_cpu_full_pipeline.py --stage phase7
           fi
+
+      - name: Save training checkpoint cache
+        if: inputs.stage != 'a' && always()
+        uses: actions/cache@v4
+        with:
+          path: |
+            outputs/AAIP_Epistemic_CPU_v2/phase6_core_cpu_lora/.adapter_checkpoint
+            outputs/AAIP_Epistemic_CPU_v2/phase6_core_cpu_lora/adapter_final
+          key: checkpoint-${{ github.sha }}
 
       # Fail-fast BEFORE the 2-hour gate: if the model cannot route the five locked item shapes
       # at all, stop here in ~4 minutes instead of discovering it at minute 165.
@@ -273,6 +297,7 @@ jobs:
           path: |
             outputs/AAIP_Epistemic_CPU_v2/eval_*
             outputs/AAIP_Epistemic_CPU_v2/gguf_32bit_ready_cpu/*.gguf
+            outputs/AAIP_Epistemic_CPU_v2/phase6_core_cpu_lora/.adapter_checkpoint
             outputs/AAIP_Epistemic_CPU_v2/phase6_core_cpu_lora/adapter_final
             outputs/AAIP_Epistemic_CPU_v2/phase7_adversarial_cpu_sft/adapter_final
             outputs/AAIP_Epistemic_CPU_v2/.retrain_*.json
